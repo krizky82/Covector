@@ -8,6 +8,7 @@ import java.util.concurrent.ConcurrentHashMap
 import org.matrix.vector.manager.logW
 import org.matrix.vector.ui.module.ModuleDetection
 import org.matrix.vector.ui.module.ModuleManifest
+import org.matrix.vector.ui.module.ModuleRuntime
 
 /**
  * Remembers which installed packages are modules, so the answer is computed once per APK.
@@ -110,6 +111,7 @@ class ModuleDetectionCache(private val file: File) {
                             if (manifest.staticScope) "1" else "0",
                             encode(manifest.scope.joinToString(SCOPE_SEPARATOR)),
                             encode(manifest.description),
+                            manifest.runtime.name,
                         )
                         .joinToString("\t")
                 }
@@ -127,7 +129,11 @@ class ModuleDetectionCache(private val file: File) {
             if (!file.isFile) return@runCatching
             file.forEachLine { line ->
                 val f = line.split('\t')
-                if (f.size != 10) return@forEachLine
+                // 11 since `runtime` was added: a record written before it is skipped rather than
+                // guessed at, and the package is simply inspected again.
+                if (f.size != 11) return@forEachLine
+                val runtime =
+                    ModuleRuntime.entries.firstOrNull { it.name == f[10] } ?: return@forEachLine
                 entries[Key(f[0], f[1].toLong(), f[2].toLong())] =
                     ModuleManifest(
                         isModule = f[3] == "1",
@@ -137,6 +143,7 @@ class ModuleDetectionCache(private val file: File) {
                         staticScope = f[7] == "1",
                         scope = decode(f[8]).split(SCOPE_SEPARATOR).filter { it.isNotEmpty() },
                         description = decode(f[9]),
+                        runtime = runtime,
                     )
             }
         }

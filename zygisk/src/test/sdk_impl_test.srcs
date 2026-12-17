@@ -1,0 +1,3 @@
+# Extra translation units (paths relative to this directory), linked with sdk_impl_test.cpp.
+../main/cpp/hyos/sdk_impl.cpp
+../main/cpp/hyos/zn_entry.cpp

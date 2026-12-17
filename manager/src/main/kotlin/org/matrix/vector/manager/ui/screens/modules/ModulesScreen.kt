@@ -112,6 +112,7 @@ import org.matrix.vector.ipc.IManagerService
 import org.matrix.vector.manager.R
 import org.matrix.vector.ui.R as UiR
 import org.matrix.vector.manager.data.model.InstalledModule
+import org.matrix.vector.ui.module.ModuleRuntime
 import org.matrix.vector.manager.di.ServiceLocator
 import org.matrix.vector.ui.AppIcon
 import org.matrix.vector.manager.ui.components.PackageActionSheet
@@ -864,6 +865,17 @@ private val ICON_SIZE = 48.dp
  */
 @Composable
 private fun ApiBadge(module: InstalledModule, incompatible: Boolean) {
+    // A HyperOS module has no Xposed API at all, so "API ?" would call it broken; it says which
+    // runtime it is instead, in the badge's own value style.
+    if (module.runtime == ModuleRuntime.HYOS) {
+        Text(
+            text = stringResource(R.string.modules_runtime_hyperos),
+            style = MaterialTheme.typography.labelMedium,
+            fontWeight = FontWeight.SemiBold,
+            color = MaterialTheme.colorScheme.primary,
+        )
+        return
+    }
     val undeclared = !module.declaresApiVersion
     // Map the module's declared API onto the shared badge: an undeclared value shows "?" and takes
     // the error treatment, the same as an incompatible one.

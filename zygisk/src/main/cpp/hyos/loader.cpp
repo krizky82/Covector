@@ -1,0 +1,405 @@
+// In-app loader for HyperOS native modules. See loader.h for the flow and the kDone contract, and
+// companion.cpp for the other end of the connection (sentinels cleared by kDone).
+//
+// Runs post-fork on the app's main thread: no threads, bounded waits only (recv_timeout_ms for the
+// Request/Reply exchange, done_timeout_ms per kDone frame, plus module init time), never throws.
+#include "loader.h"
+
+#include <fcntl.h>
+#include <poll.h>
+#include <sys/socket.h>
+#include <sys/stat.h>
+#include <sys/syscall.h>
+#include <time.h>
+#include <unistd.h>
+
+#include <array>
+#include <cerrno>
+#include <cstdarg>
+#include <cstdio>
+#include <cstring>
+#include <utility>
+#include <vector>
+
+#include "../../../../sdk/vector_hyos_sdk.h"
+#include "match.h"
+#include "protocol.h"
+#include "sdk_impl.h"
+#include "zn_entry.h"
+
+#if defined(__ANDROID__) && !defined(VECTOR_HOST_TEST)
+#include <android/dlext.h>
+#include <dlfcn.h>
+#endif
+
+namespace vector::hyos {
+namespace {
+
+constexpr int kLogInfo = 4;
+constexpr int kLogWarn = 5;
+constexpr int kLogError = 6;
+
+void Logf(int prio, const char* fmt, ...) __attribute__((format(printf, 2, 3)));
+void Logf(int prio, const char* fmt, ...) {
+    char buf[512];
+    va_list ap;
+    va_start(ap, fmt);
+    vsnprintf(buf, sizeof(buf), fmt, ap);
+    va_end(ap);
+    Log(prio, buf);
+}
+
+#if defined(__ANDROID__) && !defined(VECTOR_HOST_TEST)
+void* DefaultDlopenFd(const char* name, int fd) {
+    android_dlextinfo info{};
+    info.flags = ANDROID_DLEXT_USE_LIBRARY_FD;
+    info.library_fd = fd;
+    void* h = android_dlopen_ext(name, RTLD_NOW, &info);
+    if (!h) {
+        const char* e = dlerror();
+        Logf(kLogError, "android_dlopen_ext(%s): %s", name, e ? e : "?");
+    }
+    return h;
+}
+void* DefaultDlsym(void* h, const char* sym) { return dlsym(h, sym); }
+#else
+void* (*const DefaultDlopenFd)(const char*, int) = nullptr;
+void* (*const DefaultDlsym)(void*, const char*) = nullptr;
+#endif
+
+// memfd_create via syscall: no dependency on the libc API level.
+int DefaultMemfdCreate(const char* name, unsigned flags) {
+    return static_cast<int>(syscall(__NR_memfd_create, name, flags));
+}
+ssize_t DefaultRead(int fd, void* buf, size_t n) { return read(fd, buf, n); }
+ssize_t DefaultWrite(int fd, const void* buf, size_t n) { return write(fd, buf, n); }
+constexpr unsigned kMfdCloexec = 1u;  // MFD_CLOEXEC
+
+const LoaderEnv* g_env_override = nullptr;
+
+int64_t MonoMs() {
+    timespec ts{};
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return static_cast<int64_t>(ts.tv_sec) * 1000 + ts.tv_nsec / 1000000;
+}
+
+bool WaitFd(int fd, short ev, int64_t deadline) {
+    for (;;) {
+        int64_t left = deadline - MonoMs();
+        if (left <= 0) return false;
+        pollfd p{fd, ev, 0};
+        int r = poll(&p, 1, static_cast<int>(left));
+        if (r > 0) return true;
+        if (r == 0 || errno != EINTR) return false;
+    }
+}
+
+// Owns up to kMaxModules received fds; closes whatever was not taken.
+struct FdSet {
+    int fds[kMaxModules];
+    size_t n = 0;
+    FdSet() = default;
+    FdSet(const FdSet&) = delete;
+    FdSet& operator=(const FdSet&) = delete;
+    ~FdSet() {
+        for (size_t i = 0; i < n; ++i)
+            if (fds[i] >= 0) close(fds[i]);
+    }
+    int Take(size_t i) { return std::exchange(fds[i], -1); }
+};
+
+struct Conn {
+    int fd;
+    ~Conn() {
+        if (fd >= 0) close(fd);
+    }
+};
+
+bool SendAll(int fd, const std::vector<uint8_t>& b, int64_t deadline) {
+    size_t off = 0;
+    while (off < b.size()) {
+        ssize_t r = send(fd, b.data() + off, b.size() - off, MSG_DONTWAIT | MSG_NOSIGNAL);
+        if (r < 0) {
+            if (errno == EINTR) continue;
+            if ((errno == EAGAIN || errno == EWOULDBLOCK) && WaitFd(fd, POLLOUT, deadline)) continue;
+            return false;
+        }
+        off += static_cast<size_t>(r);
+    }
+    return true;
+}
+
+// Reads exactly n bytes before `deadline`, collecting SCM_RIGHTS fds into `fds`. Truncated control
+// data or more than kMaxModules fds in total is a failure (received fds stay owned by `fds`).
+bool RecvExact(int fd, uint8_t* buf, size_t n, int64_t deadline, FdSet* fds) {
+    size_t got = 0;
+    while (got < n) {
+        if (!WaitFd(fd, POLLIN, deadline)) return false;
+        iovec iov{buf + got, n - got};
+        alignas(cmsghdr) char cbuf[CMSG_SPACE(sizeof(int) * kMaxModules)];
+        msghdr m{};
+        m.msg_iov = &iov;
+        m.msg_iovlen = 1;
+        m.msg_control = cbuf;
+        m.msg_controllen = sizeof(cbuf);
+        ssize_t r = recvmsg(fd, &m, MSG_DONTWAIT | MSG_CMSG_CLOEXEC);
+        if (r < 0) {
+            if (errno == EAGAIN || errno == EWOULDBLOCK || errno == EINTR) continue;
+            return false;
+        }
+        bool overflow = false;
+        for (cmsghdr* c = CMSG_FIRSTHDR(&m); c; c = CMSG_NXTHDR(&m, c)) {
+            if (c->cmsg_level != SOL_SOCKET || c->cmsg_type != SCM_RIGHTS) continue;
+            size_t k = (c->cmsg_len - CMSG_LEN(0)) / sizeof(int);
+            for (size_t i = 0; i < k; ++i) {
+                int f;
+                memcpy(&f, CMSG_DATA(c) + i * sizeof(int), sizeof(int));
+                if (fds->n < kMaxModules) {
+                    fds->fds[fds->n++] = f;
+                } else {
+                    close(f);
+                    overflow = true;
+                }
+            }
+        }
+        if (overflow || (m.msg_flags & MSG_CTRUNC)) return false;
+        if (r == 0) return false;  // EOF (e.g. companion sent nothing)
+        got += static_cast<size_t>(r);
+    }
+    return true;
+}
+
+uint32_t LoadU32(const uint8_t* p) {
+    return static_cast<uint32_t>(p[0]) | static_cast<uint32_t>(p[1]) << 8 |
+           static_cast<uint32_t>(p[2]) << 16 | static_cast<uint32_t>(p[3]) << 24;
+}
+
+bool RecvReply(int fd, int64_t deadline, std::vector<ModuleEntry>* mods, FdSet* fds) {
+    std::vector<uint8_t> f(12);
+    if (!RecvExact(fd, f.data(), 12, deadline, fds)) return false;
+    uint32_t plen = LoadU32(f.data() + 8);
+    if (plen > kMaxMsg - 12) return false;
+    f.resize(12 + static_cast<size_t>(plen));
+    if (plen > 0 && !RecvExact(fd, f.data() + 12, plen, deadline, fds)) return false;
+    return DecodeReply(f.data(), f.size(), mods);
+}
+
+// Per-module vxh_api storage, alive for the process lifetime. get_config takes no argument, so
+// each slot gets its own get_config function.
+struct Slot {
+    std::string config;
+    std::string package;
+    vxh_api api{};
+};
+Slot g_slots[kMaxModules];
+size_t g_used = 0;
+
+template <size_t I>
+const char* GetConfig() {
+    return g_slots[I].config.c_str();
+}
+template <size_t... I>
+constexpr auto MakeGetConfigs(std::index_sequence<I...>) {
+    return std::array<const char* (*)(), sizeof...(I)>{&GetConfig<I>...};
+}
+constexpr auto kGetConfig = MakeGetConfigs(std::make_index_sequence<kMaxModules>{});
+
+// Copies the whole regular file behind `src` (from offset 0, at most env.max_copy_bytes) into a new
+// app-side memfd. Returns the memfd or -1 (nothing left open).
+int CopyToAppMemfd(int src, const ModuleEntry& m, const LoaderEnv& env) {
+    struct stat st{};
+    if (fstat(src, &st) != 0 || !S_ISREG(st.st_mode)) {
+        Logf(kLogWarn, "module %s: lib fd is not a regular file; no copy", m.id.c_str());
+        return -1;
+    }
+    if (st.st_size < 0 || static_cast<uint64_t>(st.st_size) > env.max_copy_bytes) {
+        Logf(kLogWarn, "module %s: lib too large to copy (%lld bytes)", m.id.c_str(),
+             static_cast<long long>(st.st_size));
+        return -1;
+    }
+    if (lseek(src, 0, SEEK_SET) != 0) return -1;
+    auto mfd = env.memfd_create_fn ? env.memfd_create_fn : &DefaultMemfdCreate;
+    auto rd = env.read_fn ? env.read_fn : &DefaultRead;
+    auto wr = env.write_fn ? env.write_fn : &DefaultWrite;
+    int dst = mfd("vxh_lib_copy", kMfdCloexec);
+    if (dst < 0) {
+        Logf(kLogWarn, "module %s: memfd_create failed (errno %d)", m.id.c_str(), errno);
+        return -1;
+    }
+    std::vector<char> buf(64 * 1024);
+    size_t total = 0;
+    for (;;) {
+        ssize_t r = rd(src, buf.data(), buf.size());
+        if (r < 0 && errno == EINTR) continue;
+        if (r < 0) break;
+        if (r == 0) return dst;  // EOF: complete copy
+        total += static_cast<size_t>(r);
+        if (total > env.max_copy_bytes) {
+            Logf(kLogWarn, "module %s: lib grew past the copy cap", m.id.c_str());
+            break;
+        }
+        size_t off = 0;
+        bool ok = true;
+        while (off < static_cast<size_t>(r)) {
+            ssize_t w = wr(dst, buf.data() + off, static_cast<size_t>(r) - off);
+            if (w < 0 && errno == EINTR) continue;
+            if (w <= 0) {
+                ok = false;
+                break;
+            }
+            off += static_cast<size_t>(w);
+        }
+        if (!ok) break;
+    }
+    Logf(kLogWarn, "module %s: copying the lib failed", m.id.c_str());
+    close(dst);
+    return -1;
+}
+
+void LoadOne(const ModuleEntry& m, int fd, const char* package, const LoaderEnv& env) {
+    std::string name = SyntheticLibName(m.id, m.lib_name);
+    auto dlopen_fd = env.dlopen_fd ? env.dlopen_fd : DefaultDlopenFd;
+    auto dlsym_fn = env.dlsym ? env.dlsym : DefaultDlsym;
+    void* h = dlopen_fd ? dlopen_fd(name.c_str(), fd) : nullptr;
+    if (h) {
+        Logf(kLogInfo, "module %s: dlopen from the daemon fd", m.id.c_str());
+    } else if (dlopen_fd) {
+        // The daemon's memfd may not be mappable executable from the app domain: retry once with
+        // an app-side copy.
+        int copy = CopyToAppMemfd(fd, m, env);
+        if (copy >= 0) {
+            h = dlopen_fd(name.c_str(), copy);
+            close(copy);
+            if (h) Logf(kLogInfo, "module %s: dlopen from an app-side memfd copy", m.id.c_str());
+        }
+    }
+    close(fd);
+    if (!h) {
+        Logf(kLogError, "dlopen failed for module %s", m.id.c_str());
+        return;
+    }
+    void* sym = dlsym_fn ? dlsym_fn(h, "vxh_module_init") : nullptr;
+    if (!sym) {
+        Logf(kLogError, "module %s does not export vxh_module_init", m.id.c_str());
+        return;
+    }
+    if (g_used >= kMaxModules) {
+        Logf(kLogError, "module %s skipped: no API slot left", m.id.c_str());
+        return;
+    }
+    size_t idx = g_used++;
+    Slot& s = g_slots[idx];
+    s.config = m.config;
+    s.package = package;
+    s.api = vxh_api{VXH_API_VERSION, &SdkHookSymbol, &SdkHookOffset, &SdkOnLibLoaded, &SdkLog,
+                    kGetConfig[idx], s.package.c_str()};
+    auto init = reinterpret_cast<int (*)(const vxh_api*)>(sym);
+    int rc;
+    try {
+        rc = init(&s.api);
+    } catch (...) {
+        rc = -1;
+        Logf(kLogError, "module %s init threw", m.id.c_str());
+    }
+    if (rc != 0) {
+        Logf(kLogWarn, "module %s init returned %d", m.id.c_str(), rc);
+    } else {
+        Logf(kLogInfo, "module %s loaded", m.id.c_str());
+    }
+}
+
+void SendDone(int conn, const std::string& id, int timeout_ms) {
+    std::vector<uint8_t> b = EncodeDone(id);
+    if (b.empty()) {
+        Logf(kLogWarn, "cannot encode done for module '%s'", id.c_str());
+        return;
+    }
+    if (!SendAll(conn, b, MonoMs() + timeout_ms))
+        Logf(kLogWarn, "sending done for module %s failed", id.c_str());
+}
+
+void RunLoaderImpl(const ZnHyosAppSpecializeArgs* args, const ZygiskNextAPI* api,
+                   void* self_handle, const LoaderEnv& env) {
+    if (!args) return;
+    uid_t uid = env.get_uid ? env.get_uid() : getuid();
+    if (!IsTargetUid(uid)) return;
+    if (!api || !api->connectCompanion) {
+        Log(kLogError, "no companion API");
+        return;
+    }
+    Conn conn{api->connectCompanion(self_handle)};
+    if (conn.fd < 0) {
+        Log(kLogWarn, "connectCompanion failed; starting without modules");
+        return;
+    }
+    const char* package = args->package_name ? args->package_name : "";
+    Request req{static_cast<uint32_t>(uid), package, args->process_name ? args->process_name : ""};
+    std::vector<uint8_t> bytes = EncodeRequest(req);
+    if (bytes.empty()) {
+        Log(kLogError, "request too large; starting without modules");
+        return;
+    }
+    int64_t deadline = MonoMs() + env.recv_timeout_ms;
+    if (!SendAll(conn.fd, bytes, deadline)) {
+        Log(kLogWarn, "sending request failed");
+        return;
+    }
+    FdSet fds;
+    std::vector<ModuleEntry> mods;
+    if (!RecvReply(conn.fd, deadline, &mods, &fds)) {
+        Log(kLogWarn, "no reply from companion; starting without modules");
+        return;
+    }
+    if (fds.n != mods.size()) {
+        Logf(kLogError, "reply has %zu modules but %zu fds; loading none", mods.size(), fds.n);
+        return;
+    }
+    if (mods.empty()) return;
+    SdkEnv sdk;
+    sdk.api = api;
+    SdkSetEnv(sdk);
+    for (size_t i = 0; i < mods.size(); ++i) {
+        LoadOne(mods[i], fds.Take(i), package, env);
+        SendDone(conn.fd, mods[i].id, env.done_timeout_ms);
+    }
+}
+
+char SafeChar(char c) {
+    bool ok = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') ||
+              c == '.' || c == '_' || c == '-';
+    return ok ? c : '_';
+}
+
+}  // namespace
+
+std::string SyntheticLibName(const std::string& id, const std::string& lib_name) {
+    std::string out = "vxh_";
+    for (char c : id) out += SafeChar(c);
+    out += '_';
+    for (char c : lib_name.empty() ? std::string("libvxh_module.so") : lib_name) out += SafeChar(c);
+    return out;
+}
+
+void RunLoader(const ZnHyosAppSpecializeArgs* args, const ZygiskNextAPI* api, void* self_handle,
+               const LoaderEnv& env) {
+    try {
+        RunLoaderImpl(args, api, self_handle, env);
+    } catch (...) {
+        Log(kLogError, "loader: internal error; remaining modules skipped");
+    }
+}
+
+void SetLoaderEnvForTest(const LoaderEnv* env) { g_env_override = env; }
+
+void ResetLoaderForTest() {
+    g_used = 0;
+    g_env_override = nullptr;
+}
+
+// Strong definition: overrides the weak default in zn_entry.cpp.
+void OnAppSpecialized(const ZnHyosAppSpecializeArgs* args) {
+    LoaderEnv env = g_env_override ? *g_env_override : LoaderEnv{};
+    RunLoader(args, Api(), SelfHandle(), env);
+}
+
+}  // namespace vector::hyos

@@ -1,0 +1,594 @@
+// Multi-TU host test: see loader_test.srcs (loader.cpp, sdk_impl.cpp, zn_entry.cpp and protocol.cpp
+// are compiled as separate translation units, so the strong OnAppSpecialized in loader.cpp must win
+// over the weak default in zn_entry.cpp at link time).
+#include <fcntl.h>
+#include <poll.h>
+#include <sys/socket.h>
+#include <sys/stat.h>
+#include <unistd.h>
+
+#include <cassert>
+#include <cerrno>
+#include <cstdio>
+#include <cstring>
+#include <set>
+#include <string>
+#include <sys/syscall.h>
+#include <vector>
+
+#include "../sdk/vector_hyos_sdk.h"
+#include "main/cpp/hyos/companion.h"  // constants only (timeout ordering)
+#include "main/cpp/hyos/loader.h"
+#include "main/cpp/hyos/protocol.h"
+#include "main/cpp/hyos/zn_entry.h"
+
+using namespace vector::hyos;
+
+// ---------- fakes ----------
+
+static std::vector<std::string> g_logs;
+static void CaptureLog(int, const char* msg) { g_logs.emplace_back(msg); }
+static bool LogContains(const std::string& needle) {
+    for (const auto& l : g_logs)
+        if (l.find(needle) != std::string::npos) return true;
+    return false;
+}
+
+static uid_t g_uid = 10123;
+static uid_t FakeUid() { return g_uid; }
+
+static int g_companion_fd = -1;  // returned by connectCompanion (loader side)
+static int g_connect_calls = 0;
+static void* g_connect_handle = nullptr;
+static int FakeConnect(void* handle) {
+    ++g_connect_calls;
+    g_connect_handle = handle;
+    return g_companion_fd;
+}
+
+struct DlopenCall {
+    std::string name;
+    ino_t ino;
+    std::string bytes;  // first 4 KiB of a regular file (pread at 0), "" otherwise
+};
+static std::vector<DlopenCall> g_dlopen_calls;
+static std::vector<bool> g_dlopen_fail;  // per call index
+static std::set<ino_t> g_fail_inos;      // dlopen of these inodes fails
+static bool g_fail_copies = false;       // dlopen of app-side memfd copies fails
+static std::set<ino_t> g_copy_inos;      // inodes created by FakeMemfd
+static std::vector<int> g_copy_fds;
+static int g_handles[kMaxModules];
+static void* FakeDlopen(const char* name, int fd) {
+    struct stat st{};
+    assert(fstat(fd, &st) == 0);
+    size_t i = g_dlopen_calls.size();
+    std::string bytes;
+    if (S_ISREG(st.st_mode)) {
+        char b[4096];
+        ssize_t r = pread(fd, b, sizeof(b), 0);
+        if (r > 0) bytes.assign(b, static_cast<size_t>(r));
+    }
+    g_dlopen_calls.push_back({name, st.st_ino, bytes});
+    if (i < g_dlopen_fail.size() && g_dlopen_fail[i]) return nullptr;
+    if (g_fail_inos.count(st.st_ino)) return nullptr;
+    if (g_fail_copies && g_copy_inos.count(st.st_ino)) return nullptr;
+    return &g_handles[i];
+}
+static int RealMemfd(const char* name, unsigned flags) {
+    return static_cast<int>(syscall(__NR_memfd_create, name, flags));
+}
+static int g_memfd_calls = 0;
+static unsigned g_memfd_flags = 0;
+static int FakeMemfd(const char* name, unsigned flags) {
+    ++g_memfd_calls;
+    g_memfd_flags = flags;
+    int fd = RealMemfd(name, flags);
+    assert(fd >= 0);
+    struct stat st{};
+    assert(fstat(fd, &st) == 0);
+    g_copy_inos.insert(st.st_ino);
+    g_copy_fds.push_back(fd);
+    return fd;
+}
+
+struct InitCall {
+    int handle_index;
+    std::string package;
+    std::string config;
+    int version;
+};
+static std::vector<InitCall> g_init_calls;
+static std::vector<int> g_init_ret;  // per handle index
+static std::vector<const vxh_api*> g_init_apis;
+template <int I>
+static int FakeInit(const vxh_api* api) {
+    g_init_calls.push_back({I, api->package_name, api->get_config(), api->version});
+    g_init_apis.push_back(api);
+    return I < static_cast<int>(g_init_ret.size()) ? g_init_ret[I] : 0;
+}
+using InitFn = int (*)(const vxh_api*);
+static InitFn kInits[] = {&FakeInit<0>, &FakeInit<1>, &FakeInit<2>, &FakeInit<3>};
+static std::vector<std::string> g_dlsym_names;
+static void* FakeDlsym(void* h, const char* sym) {
+    g_dlsym_names.emplace_back(sym);
+    int i = static_cast<int*>(h) - g_handles;
+    assert(i >= 0 && i < 4);
+    return reinterpret_cast<void*>(kInits[i]);
+}
+
+static ZygiskNextAPI MakeApi() {
+    ZygiskNextAPI api{};
+    api.connectCompanion = &FakeConnect;
+    return api;
+}
+
+static LoaderEnv MakeEnv() {
+    LoaderEnv e;
+    e.get_uid = &FakeUid;
+    e.dlopen_fd = &FakeDlopen;
+    e.dlsym = &FakeDlsym;
+    e.memfd_create_fn = &FakeMemfd;
+    return e;
+}
+
+static int g_peer = -1;  // companion side
+
+static void Reset() {
+    g_logs.clear();
+    SetLogHook(&CaptureLog);
+    g_uid = 10123;
+    g_connect_calls = 0;
+    g_connect_handle = nullptr;
+    g_dlopen_calls.clear();
+    g_dlopen_fail.clear();
+    g_fail_inos.clear();
+    g_fail_copies = false;
+    g_copy_inos.clear();
+    g_copy_fds.clear();
+    g_memfd_calls = 0;
+    g_memfd_flags = 0;
+    g_init_calls.clear();
+    g_init_ret.clear();
+    g_init_apis.clear();
+    g_dlsym_names.clear();
+    if (g_peer >= 0) close(g_peer);
+    g_peer = -1;
+    int sv[2];
+    assert(socketpair(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0, sv) == 0);
+    g_companion_fd = sv[0];
+    g_peer = sv[1];
+    ResetLoaderForTest();
+}
+
+static bool IsClosedFd(int fd) { return fcntl(fd, F_GETFD) == -1 && errno == EBADF; }
+
+// A pipe whose write end is sent as a module "lib" fd. After the loader closes its copy and the
+// test closes its own write end, the read end sees EOF only if nobody leaked a copy.
+struct PipeLib {
+    int r = -1, w = -1;
+    ino_t ino = 0;
+    PipeLib() {
+        int p[2];
+        assert(pipe2(p, O_CLOEXEC | O_NONBLOCK) == 0);
+        r = p[0];
+        w = p[1];
+        struct stat st{};
+        assert(fstat(w, &st) == 0);
+        ino = st.st_ino;
+    }
+    // True if every write end is closed (test's own is closed here).
+    bool AllWritersClosed() {
+        if (w >= 0) close(w);
+        w = -1;
+        char c;
+        ssize_t n = read(r, &c, 1);
+        return n == 0;
+    }
+    ~PipeLib() {
+        if (r >= 0) close(r);
+        if (w >= 0) close(w);
+    }
+};
+
+// A memfd "lib" (regular file, like the daemon's) with known content.
+struct MemLib {
+    int fd = -1;
+    ino_t ino = 0;
+    explicit MemLib(const std::string& content) {
+        fd = RealMemfd("testlib", 1u /* MFD_CLOEXEC */);
+        assert(fd >= 0);
+        assert(write(fd, content.data(), content.size()) == static_cast<ssize_t>(content.size()));
+        struct stat st{};
+        assert(fstat(fd, &st) == 0);
+        ino = st.st_ino;
+    }
+    ~MemLib() { close(fd); }
+};
+
+static void SendFrameWithFds(int fd, const std::vector<uint8_t>& bytes, const std::vector<int>& fds) {
+    iovec iov{const_cast<uint8_t*>(bytes.data()), bytes.size()};
+    alignas(cmsghdr) char cbuf[CMSG_SPACE(sizeof(int) * kMaxModules)] = {};
+    msghdr m{};
+    m.msg_iov = &iov;
+    m.msg_iovlen = 1;
+    if (!fds.empty()) {
+        m.msg_control = cbuf;
+        m.msg_controllen = CMSG_SPACE(sizeof(int) * fds.size());
+        cmsghdr* c = CMSG_FIRSTHDR(&m);
+        c->cmsg_level = SOL_SOCKET;
+        c->cmsg_type = SCM_RIGHTS;
+        c->cmsg_len = CMSG_LEN(sizeof(int) * fds.size());
+        memcpy(CMSG_DATA(c), fds.data(), sizeof(int) * fds.size());
+    }
+    assert(sendmsg(fd, &m, MSG_NOSIGNAL) == static_cast<ssize_t>(bytes.size()));
+}
+
+// Reads exactly n bytes from the companion side (blocking with a short poll bound).
+static bool ReadN(int fd, uint8_t* buf, size_t n) {
+    size_t got = 0;
+    while (got < n) {
+        pollfd p{fd, POLLIN, 0};
+        if (poll(&p, 1, 500) <= 0) return false;
+        ssize_t r = read(fd, buf + got, n - got);
+        if (r <= 0) return false;
+        got += static_cast<size_t>(r);
+    }
+    return true;
+}
+static uint32_t U32(const uint8_t* p) {
+    return p[0] | p[1] << 8 | p[2] << 16 | static_cast<uint32_t>(p[3]) << 24;
+}
+static bool ReadFrame(int fd, std::vector<uint8_t>* out) {
+    out->assign(12, 0);
+    if (!ReadN(fd, out->data(), 12)) return false;
+    uint32_t plen = U32(out->data() + 8);
+    out->resize(12 + plen);
+    return plen == 0 || ReadN(fd, out->data() + 12, plen);
+}
+static void ExpectRequest(uint32_t uid, const char* pkg, const char* proc) {
+    std::vector<uint8_t> f;
+    assert(ReadFrame(g_peer, &f));
+    Request r;
+    assert(DecodeRequest(f.data(), f.size(), &r));
+    assert(r.uid == uid);
+    assert(r.package == pkg);
+    assert(r.process == proc);
+}
+static std::vector<std::string> ReadDones() {
+    std::vector<std::string> ids;
+    std::vector<uint8_t> f;
+    while (ReadFrame(g_peer, &f)) {
+        std::string id;
+        assert(DecodeDone(f.data(), f.size(), &id));
+        ids.push_back(id);
+    }
+    return ids;
+}
+static bool PeerSeesEof() {
+    pollfd p{g_peer, POLLIN, 0};
+    if (poll(&p, 1, 500) <= 0) return false;
+    char c;
+    return read(g_peer, &c, 1) == 0;
+}
+
+static ZnHyosAppSpecializeArgs kArgs = {"com.miui.weather2:remote", "com.miui.weather2", "default"};
+static int g_self;
+
+static void Run(const ZygiskNextAPI& api, const LoaderEnv& env) {
+    RunLoader(&kArgs, &api, &g_self, env);
+}
+
+// ---------- tests ----------
+
+static void NonTargetUid_NoCompanionCall() {
+    Reset();
+    g_uid = 1000;
+    ZygiskNextAPI api = MakeApi();
+    Run(api, MakeEnv());
+    assert(g_connect_calls == 0);
+    assert(g_dlopen_calls.empty());
+    g_uid = 99001;  // isolated
+    Run(api, MakeEnv());
+    assert(g_connect_calls == 0);
+}
+
+static void CompanionFdNegative_NoLoad() {
+    Reset();
+    close(g_companion_fd);
+    g_companion_fd = -1;
+    ZygiskNextAPI api = MakeApi();
+    Run(api, MakeEnv());
+    assert(g_connect_calls == 1);
+    assert(g_connect_handle == &g_self);
+    assert(g_dlopen_calls.empty());
+    assert(g_init_calls.empty());
+}
+
+static void ReplyEmpty_NoLoad() {
+    Reset();
+    ZygiskNextAPI api = MakeApi();
+    SendFrameWithFds(g_peer, EncodeReply({}), {});
+    Run(api, MakeEnv());
+    ExpectRequest(10123, "com.miui.weather2", "com.miui.weather2:remote");
+    assert(g_dlopen_calls.empty());
+    assert(PeerSeesEof());
+    assert(IsClosedFd(g_companion_fd));
+
+    // EOF instead of a reply.
+    Reset();
+    shutdown(g_peer, SHUT_WR);
+    Run(api, MakeEnv());
+    assert(g_dlopen_calls.empty());
+    assert(IsClosedFd(g_companion_fd));
+}
+
+static void FdCountMismatch_NoLoadAndFdsClosed() {
+    Reset();
+    ZygiskNextAPI api = MakeApi();
+    PipeLib lib;
+    SendFrameWithFds(g_peer,
+                     EncodeReply({{"a", "libvxh_module.so", ""}, {"b", "libvxh_module.so", ""}}),
+                     {lib.w});
+    Run(api, MakeEnv());
+    assert(g_dlopen_calls.empty());
+    assert(g_init_calls.empty());
+    assert(lib.AllWritersClosed());
+    assert(IsClosedFd(g_companion_fd));
+}
+
+static void HappyPath_LoadsEachModuleInOrder_WithConfig() {
+    Reset();
+    ZygiskNextAPI api = MakeApi();
+    PipeLib a, b;
+    SendFrameWithFds(g_peer,
+                     EncodeReply({{"mod.a", "libvxh_module.so", "cfg-a"},
+                                  {"mod/b", "libvxh_module.so", ""}}),
+                     {a.w, b.w});
+    Run(api, MakeEnv());
+    ExpectRequest(10123, "com.miui.weather2", "com.miui.weather2:remote");
+    assert(g_dlopen_calls.size() == 2);
+    assert(g_dlopen_calls[0].name == "vxh_mod.a_libvxh_module.so");
+    assert(g_dlopen_calls[0].ino == a.ino);
+    assert(g_dlopen_calls[1].name == "vxh_mod_b_libvxh_module.so");
+    assert(g_dlopen_calls[1].ino == b.ino);
+    assert((g_dlsym_names == std::vector<std::string>{"vxh_module_init", "vxh_module_init"}));
+    assert(g_init_calls.size() == 2);
+    assert(g_init_calls[0].handle_index == 0);
+    assert(g_init_calls[0].package == "com.miui.weather2");
+    assert(g_init_calls[0].config == "cfg-a");
+    assert(g_init_calls[0].version == VXH_API_VERSION);
+    assert(g_init_calls[1].handle_index == 1);
+    assert(g_init_calls[1].package == "com.miui.weather2");
+    assert(g_init_calls[1].config == "");
+    // Per-module API storage outlives the call and keeps each module's own config.
+    assert(std::string(g_init_apis[0]->get_config()) == "cfg-a");
+    assert(std::string(g_init_apis[1]->get_config()) == "");
+    assert(std::string(g_init_apis[0]->package_name) == "com.miui.weather2");
+    assert(g_init_apis[0]->hook_symbol && g_init_apis[0]->hook_offset &&
+           g_init_apis[0]->on_lib_loaded && g_init_apis[0]->log);
+    assert(a.AllWritersClosed());
+    assert(b.AllWritersClosed());
+    assert((ReadDones() == std::vector<std::string>{"mod.a", "mod/b"}));
+}
+
+static void InitReturnsNonZero_LoggedAndContinues_DoneStillSent() {
+    Reset();
+    ZygiskNextAPI api = MakeApi();
+    g_init_ret = {7, 0};
+    PipeLib a, b;
+    SendFrameWithFds(g_peer, EncodeReply({{"a", "l.so", ""}, {"b", "l.so", ""}}), {a.w, b.w});
+    Run(api, MakeEnv());
+    ExpectRequest(10123, "com.miui.weather2", "com.miui.weather2:remote");
+    assert(g_init_calls.size() == 2);
+    assert(LogContains("module a init returned 7"));
+    assert((ReadDones() == std::vector<std::string>{"a", "b"}));
+}
+
+static void DlopenFails_DoneStillSent_NextModuleStillLoads() {
+    Reset();
+    ZygiskNextAPI api = MakeApi();
+    g_dlopen_fail = {true, false};
+    PipeLib a, b;
+    SendFrameWithFds(g_peer, EncodeReply({{"a", "l.so", ""}, {"b", "l.so", "x"}}), {a.w, b.w});
+    Run(api, MakeEnv());
+    ExpectRequest(10123, "com.miui.weather2", "com.miui.weather2:remote");
+    assert(g_dlopen_calls.size() == 2);
+    assert(g_init_calls.size() == 1);
+    assert(g_init_calls[0].handle_index == 1);
+    assert(g_init_calls[0].config == "x");
+    assert(LogContains("dlopen failed for module a"));
+    assert(a.AllWritersClosed());
+    assert(b.AllWritersClosed());
+    assert((ReadDones() == std::vector<std::string>{"a", "b"}));
+}
+
+static void DoneFramesSentExactlyOnePerModule() {
+    Reset();
+    ZygiskNextAPI api = MakeApi();
+    PipeLib l0, l1, l2;
+    SendFrameWithFds(g_peer,
+                     EncodeReply({{"m0", "l.so", ""}, {"m1", "l.so", ""}, {"m2", "l.so", ""}}),
+                     {l0.w, l1.w, l2.w});
+    Run(api, MakeEnv());
+    ExpectRequest(10123, "com.miui.weather2", "com.miui.weather2:remote");
+    std::vector<std::string> ids;
+    std::vector<uint8_t> f;
+    for (int i = 0; i < 3; ++i) {
+        assert(ReadFrame(g_peer, &f));
+        std::string id;
+        assert(DecodeDone(f.data(), f.size(), &id));
+        ids.push_back(id);
+    }
+    assert((ids == std::vector<std::string>{"m0", "m1", "m2"}));
+    assert(!ReadFrame(g_peer, &f));  // nothing more: EOF
+}
+
+static void ConnectionClosedAfterLastDone() {
+    Reset();
+    ZygiskNextAPI api = MakeApi();
+    PipeLib a;
+    SendFrameWithFds(g_peer, EncodeReply({{"a", "l.so", ""}}), {a.w});
+    Run(api, MakeEnv());
+    ExpectRequest(10123, "com.miui.weather2", "com.miui.weather2:remote");
+    std::vector<uint8_t> f;
+    assert(ReadFrame(g_peer, &f));
+    std::string id;
+    assert(DecodeDone(f.data(), f.size(), &id) && id == "a");
+    assert(PeerSeesEof());
+    assert(IsClosedFd(g_companion_fd));
+}
+
+static void EncodeRequestEmpty_NoSend() {
+    Reset();
+    ZygiskNextAPI api = MakeApi();
+    std::string big(kMaxStr + 1, 'p');
+    ZnHyosAppSpecializeArgs args{"proc", big.c_str(), "default"};
+    RunLoader(&args, &api, &g_self, MakeEnv());
+    assert(g_connect_calls == 1);
+    assert(PeerSeesEof());  // first thing seen is EOF: no bytes were sent
+    assert(g_dlopen_calls.empty());
+    assert(IsClosedFd(g_companion_fd));
+}
+
+static void ReceiveTimeout_NoLoad() {
+    Reset();
+    ZygiskNextAPI api = MakeApi();
+    LoaderEnv env = MakeEnv();
+    env.recv_timeout_ms = 50;
+    Run(api, env);  // peer stays silent
+    ExpectRequest(10123, "com.miui.weather2", "com.miui.weather2:remote");
+    assert(g_dlopen_calls.empty());
+    assert(IsClosedFd(g_companion_fd));
+}
+
+// ---- zn_entry wiring: strong OnAppSpecialized (loader.cpp) overrides the weak default ----
+static void (*g_registered_cb)(const ZnHyosAppSpecializeArgs*) = nullptr;
+static int FakeRegister(const void* m) {
+    g_registered_cb = static_cast<const ZygiskNextHyosModule*>(m)->onAppSpecialized;
+    return ZN_SUCCESS;
+}
+static ZygiskNextRuntime g_rt = {ZN_RUNTIME_HYOS, ZYGISK_NEXT_HYOS_API_VERSION, &FakeRegister};
+static const ZygiskNextRuntime* FakeGetRuntime() { return &g_rt; }
+
+static void StrongOnAppSpecializedOverridesWeak() {
+    Reset();
+    ResetForTest();
+    ZygiskNextAPI api = MakeApi();
+    api.getRuntime = &FakeGetRuntime;
+    int handle;
+    zn_module.onModuleLoaded(&handle, &api);
+    assert(Api() == &api);
+    assert(g_registered_cb == &OnAppSpecialized);
+    LoaderEnv env = MakeEnv();
+    SetLoaderEnvForTest(&env);
+    PipeLib a;
+    SendFrameWithFds(g_peer, EncodeReply({{"a", "l.so", "c"}}), {a.w});
+    g_registered_cb(&kArgs);
+    SetLoaderEnvForTest(nullptr);
+    assert(!LogContains("default no-op"));
+    assert(g_connect_calls == 1);
+    assert(g_connect_handle == &handle);
+    assert(g_init_calls.size() == 1 && g_init_calls[0].config == "c");
+    ExpectRequest(10123, "com.miui.weather2", "com.miui.weather2:remote");
+    assert((ReadDones() == std::vector<std::string>{"a"}));
+    ResetForTest();
+    assert(Api() == nullptr);
+}
+
+// ---------- final fix wave ----------
+
+// I2: the loader waits longer than the companion's whole daemon budget (+ margin for reading the
+// request and sending the reply), so a slow-but-successful answer is not dropped.
+static_assert(kLoaderRecvTimeoutMs == 2000, "loader recv timeout");
+static_assert(kCompanionDaemonBudgetMs == 1200, "companion shared daemon deadline");
+static_assert(kLoaderRecvTimeoutMs >= kCompanionDaemonBudgetMs + 500,
+              "loader must outwait the companion's daemon budget");
+static void Timeouts_Ordered() {
+    assert(LoaderEnv{}.recv_timeout_ms == kLoaderRecvTimeoutMs);
+    assert(LoaderEnv{}.recv_timeout_ms > CompanionEnv{}.daemon_timeout_ms + 500);
+}
+
+static void DlopenFailsFirst_CopyAndRetrySucceeds() {
+    Reset();
+    ZygiskNextAPI api = MakeApi();
+    std::string content = "\x7f" "ELF-fake-library-bytes";
+    content += std::string(3000, 'z');
+    MemLib a(content);
+    g_fail_inos = {a.ino};
+    lseek(a.fd, 17, SEEK_SET);  // the loader must rewind before copying
+    SendFrameWithFds(g_peer, EncodeReply({{"a", "libvxh_module.so", "cfg"}}), {a.fd});
+    Run(api, MakeEnv());
+    ExpectRequest(10123, "com.miui.weather2", "com.miui.weather2:remote");
+    assert(g_dlopen_calls.size() == 2);
+    assert(g_dlopen_calls[0].ino == a.ino);
+    assert(g_dlopen_calls[1].ino != a.ino);
+    assert(g_copy_inos.count(g_dlopen_calls[1].ino));
+    assert(g_dlopen_calls[1].name == g_dlopen_calls[0].name);
+    assert(g_dlopen_calls[1].bytes == content);  // the copy's bytes equal the original's
+    assert(g_memfd_calls == 1);
+    assert(g_memfd_flags & 1u);  // MFD_CLOEXEC
+    assert(g_init_calls.size() == 1 && g_init_calls[0].config == "cfg");
+    assert(LogContains("app-side memfd copy"));
+    assert(g_copy_fds.size() == 1 && IsClosedFd(g_copy_fds[0]));
+    assert((ReadDones() == std::vector<std::string>{"a"}));
+}
+
+static void DlopenFailsBoth_DoneStillSent_NextModuleLoads() {
+    Reset();
+    ZygiskNextAPI api = MakeApi();
+    MemLib a("AAAA"), b("BBBB");
+    g_fail_inos = {a.ino};
+    g_fail_copies = true;
+    SendFrameWithFds(g_peer, EncodeReply({{"a", "l.so", ""}, {"b", "l.so", "x"}}), {a.fd, b.fd});
+    Run(api, MakeEnv());
+    ExpectRequest(10123, "com.miui.weather2", "com.miui.weather2:remote");
+    assert(g_dlopen_calls.size() == 3);  // a, a's copy, b
+    assert(g_dlopen_calls[0].ino == a.ino);
+    assert(g_dlopen_calls[1].bytes == "AAAA");
+    assert(g_dlopen_calls[2].ino == b.ino);
+    assert(g_memfd_calls == 1);  // b loaded first try: no copy
+    assert(g_init_calls.size() == 1 && g_init_calls[0].config == "x");
+    assert(LogContains("dlopen failed for module a"));
+    assert(g_copy_fds.size() == 1 && IsClosedFd(g_copy_fds[0]));
+    assert((ReadDones() == std::vector<std::string>{"a", "b"}));
+}
+
+static void CopyOverCap_NotAttempted() {
+    Reset();
+    ZygiskNextAPI api = MakeApi();
+    MemLib a("0123456789");
+    g_fail_inos = {a.ino};
+    LoaderEnv env = MakeEnv();
+    env.max_copy_bytes = 4;
+    SendFrameWithFds(g_peer, EncodeReply({{"a", "l.so", ""}}), {a.fd});
+    Run(api, env);
+    ExpectRequest(10123, "com.miui.weather2", "com.miui.weather2:remote");
+    assert(g_dlopen_calls.size() == 1);
+    assert(g_memfd_calls == 0);
+    assert(g_init_calls.empty());
+    assert(LogContains("too large"));
+    assert((ReadDones() == std::vector<std::string>{"a"}));
+    assert(LoaderEnv{}.max_copy_bytes == kMaxLibCopyBytes);
+    assert(kMaxLibCopyBytes == 64u * 1024 * 1024);
+}
+
+int main() {
+    NonTargetUid_NoCompanionCall();
+    CompanionFdNegative_NoLoad();
+    ReplyEmpty_NoLoad();
+    FdCountMismatch_NoLoadAndFdsClosed();
+    HappyPath_LoadsEachModuleInOrder_WithConfig();
+    InitReturnsNonZero_LoggedAndContinues_DoneStillSent();
+    DlopenFails_DoneStillSent_NextModuleStillLoads();
+    DoneFramesSentExactlyOnePerModule();
+    ConnectionClosedAfterLastDone();
+    EncodeRequestEmpty_NoSend();
+    ReceiveTimeout_NoLoad();
+    StrongOnAppSpecializedOverridesWeak();
+    Timeouts_Ordered();
+    DlopenFailsFirst_CopyAndRetrySucceeds();
+    DlopenFailsBoth_DoneStillSent_NextModuleLoads();
+    CopyOverCap_NotAttempted();
+    std::puts("loader_test ok");
+    return 0;
+}

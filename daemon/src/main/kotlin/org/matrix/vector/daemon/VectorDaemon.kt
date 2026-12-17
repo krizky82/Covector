@@ -25,6 +25,7 @@ import org.matrix.vector.daemon.data.ConfigCache
 import org.matrix.vector.daemon.data.FileSystem
 import org.matrix.vector.daemon.env.CliSocketServer
 import org.matrix.vector.daemon.env.Dex2OatServer
+import org.matrix.vector.daemon.env.HyosSocketServer
 import org.matrix.vector.daemon.env.LogcatMonitor
 import org.matrix.vector.daemon.ipc.BRIDGE_TRANSACTION_CODE
 import org.matrix.vector.daemon.ipc.ManagerService
@@ -117,6 +118,9 @@ object VectorDaemon {
     LogcatMonitor.start()
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) Dex2OatServer.start()
     CliSocketServer.start()
+    // Optional: HyperOS native modules. Must never keep the daemon from starting.
+    runCatching { HyosSocketServer.start() }
+        .onFailure { Log.e(TAG, "Failed to start the HyperOS module server", it) }
 
     // Preload Framework DEX in the background
     scope.launch { FileSystem.getPreloadDex(ConfigCache.state.isDexObfuscateEnabled) }

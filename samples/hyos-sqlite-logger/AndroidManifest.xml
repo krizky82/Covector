@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    package="local.vector.hyos.sqlitelogger"
+    android:versionCode="1"
+    android:versionName="1.0">
+
+    <uses-sdk android:minSdkVersion="29" android:targetSdkVersion="34" />
+
+    <!-- extractNativeLibs=true: the lib is extracted to the app lib dir, and the daemon also reads
+         lib/arm64-v8a/libvxh_module.so straight from the APK zip, so either way works. -->
+    <application
+        android:label="HyOS SQLite Logger"
+        android:hasCode="false"
+        android:extractNativeLibs="true">
+        <meta-data android:name="vector.hyos.module" android:value="true" />
+    </application>
+</manifest>

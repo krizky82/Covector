@@ -1,0 +1,45 @@
+#pragma once
+// HyperOS runtime wire protocol (pure logic, host-testable).
+// Little-endian: u32 magic 'VXH1', u32 msg_type, u32 payload_len, payload.
+// Strings are u32 len + bytes. Fds travel out-of-band (SCM_RIGHTS), one per ModuleEntry.
+#include <cstddef>
+#include <cstdint>
+#include <string>
+#include <vector>
+
+// Encode contract: every Encode* function returns an EMPTY vector (never a partial or
+// oversize message) when a limit would be violated: any string > kMaxStr, more than
+// kMaxModules modules, total frame > kMaxMsg, or an empty Done module id.
+// Callers must treat an empty result as failure.
+
+namespace vector::hyos {
+
+inline constexpr const char* kDaemonSocketPath = "/data/adb/vector/hyos/hyos.sock";
+
+inline constexpr uint32_t kMagic = 0x31485856u;  // "VXH1" little-endian
+inline constexpr uint32_t kMaxModules = 16;
+inline constexpr uint32_t kMaxStr = 4096;
+inline constexpr uint32_t kMaxMsg = 262144;
+
+enum class MsgType : uint32_t { kRequest = 1, kReply = 2, kDone = 3 };
+
+struct Request {
+    uint32_t uid = 0;
+    std::string package;
+    std::string process;
+};
+
+struct ModuleEntry {
+    std::string id;
+    std::string lib_name;
+    std::string config;
+};
+
+std::vector<uint8_t> EncodeRequest(const Request& r);
+bool DecodeRequest(const uint8_t* data, size_t len, Request* out);
+std::vector<uint8_t> EncodeReply(const std::vector<ModuleEntry>& mods);
+bool DecodeReply(const uint8_t* data, size_t len, std::vector<ModuleEntry>* out);
+std::vector<uint8_t> EncodeDone(const std::string& module_id);
+bool DecodeDone(const uint8_t* data, size_t len, std::string* module_id);
+
+}  // namespace vector::hyos

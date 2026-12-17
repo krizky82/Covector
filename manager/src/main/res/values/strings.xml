@@ -181,6 +181,8 @@
     <string name="modules_no_match">No module matches that search or filter.</string>
     <string name="modules_api_scale_legacy" translatable="false">Xposed</string>
     <string name="modules_api_scale_modern" translatable="false">API</string>
+    <!-- Shown in place of the API badge for a module loaded by the HyperOS native runtime. -->
+    <string name="modules_runtime_hyperos" translatable="false">HyperOS</string>
     <string name="modules_backup">Back up modules</string>
     <string name="modules_restore">Restore modules</string>
     <string name="modules_backup_done">Backed up %1$d modules and their scopes.</string>

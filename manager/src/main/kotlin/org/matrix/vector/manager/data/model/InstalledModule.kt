@@ -1,8 +1,9 @@
 package org.matrix.vector.manager.data.model
 
 import android.content.pm.ApplicationInfo
+import org.matrix.vector.ui.module.ModuleRuntime
 
-/** An installed Xposed module, as the Modules screen sees it. */
+/** An installed module — Xposed or HyperOS, see [runtime] — as the Modules screen sees it. */
 data class InstalledModule(
     val packageName: String,
     val userId: Int,
@@ -19,6 +20,11 @@ data class InstalledModule(
     val lastUpdateTime: Long,
     val isEnabled: Boolean,
     val applicationInfo: ApplicationInfo, // The row's icon is rasterised from this.
+    /**
+     * Which runtime loads it. A [ModuleRuntime.HYOS] module has no Xposed API version, so the API
+     * fields above are all zero for it and the row shows a "HyperOS" label instead of an API badge.
+     */
+    val runtime: ModuleRuntime = ModuleRuntime.XPOSED,
 ) {
     /**
      * The API version this module *is*, as opposed to the one it asks for.

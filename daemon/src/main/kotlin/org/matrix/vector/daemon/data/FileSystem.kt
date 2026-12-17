@@ -35,6 +35,7 @@ import kotlin.io.path.exists
 import kotlin.io.path.isDirectory
 import org.matrix.vector.ipc.ModuleCode
 import org.matrix.vector.daemon.BuildConfig
+import org.matrix.vector.daemon.env.HyosProtocol
 import org.matrix.vector.daemon.utils.ObfuscationManager
 
 private const val TAG = "VectorFileSystem"
@@ -83,6 +84,9 @@ object FileSystem {
   val managerApkPath: Path = daemonApkPath.parent.resolve("manager.apk")
   val configDirPath: Path = basePath.resolve("config")
   val dbPath: File = configDirPath.resolve("modules_config.db").toFile()
+  /** Where the HyperOS module service listens; the companion in libzygisk.so connects here. */
+  val hyosSocketPath: Path = Paths.get(HyosProtocol.DAEMON_SOCKET_PATH)
+  val hyosDirPath: Path = hyosSocketPath.parent
 
   @Volatile private var preloadDex: SharedMemory? = null
 
@@ -151,6 +155,31 @@ object FileSystem {
     }
 
     return cliSocket
+  }
+
+  /**
+   * Prepares the HyperOS socket directory and returns the socket path to bind.
+   *
+   * The directory is root-only (0700) and the socket inside it is narrowed to 0600 after binding
+   * (see `HyosSocketServer`); the directory mode is what closes the window between bind and chmod,
+   * since this daemon runs with a zero umask. A socket left by a previous daemon is removed, as
+   * bind fails on an existing path. Throws when the directory cannot be made root-only, so the
+   * server never listens somewhere others could reach.
+   */
+  fun setupHyos(): String {
+    val dir = hyosDirPath.toFile()
+    Files.createDirectories(hyosDirPath)
+    // The parent (/data/adb/vector) is ours too; keep it as closed as the module tree.
+    hyosDirPath.parent?.let { Os.chmod(it.toString(), "700".toInt(8)) }
+    Os.chown(dir.absolutePath, 0, 0)
+    Os.chmod(dir.absolutePath, "700".toInt(8))
+
+    val socket = hyosSocketPath.toFile()
+    if (socket.exists() || Files.isSymbolicLink(hyosSocketPath)) {
+      Log.d(TAG, "Existing ${socket.absolutePath} deleted")
+      Files.deleteIfExists(hyosSocketPath)
+    }
+    return socket.absolutePath
   }
 
   /**
