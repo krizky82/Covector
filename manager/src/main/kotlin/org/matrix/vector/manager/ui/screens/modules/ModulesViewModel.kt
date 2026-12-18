@@ -539,7 +539,6 @@ class ModulesViewModel(
                     lastUpdateTime = pkg.lastUpdateTime,
                     isEnabled = false, // merged in from the repository above
                     applicationInfo = appInfo,
-                    runtime = manifest.runtime,
                 )
             }
 

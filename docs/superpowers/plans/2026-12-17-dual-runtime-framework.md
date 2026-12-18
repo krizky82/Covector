@@ -1,5 +1,10 @@
 # Dual-Runtime Framework (Xposed + HyperOS native) Implementation Plan
 
+> **Superseded by the 2026-12-18 native_init rework** (docs/superpowers/plans/2026-12-18-native-init-hyos-runtime.md)
+> for the vxh parts: the `vxh_api`/`vxh_module_init` SDK, `libvxh_module.so`, the `vector.hyos.module` flag and
+> the `modules.runtime` column no longer exist. HyperOS modules are now ordinary Xposed modules declaring
+> `native_init` libs. The text below is kept unchanged as history.
+
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
 **Goal:** Vector's `libzygisk.so` also loads as a Zygisk Next module and runs native "HyperOS modules" (APK-packaged, scoped in the existing Vector scope DB) inside apps forked by `hyos_spawner`.

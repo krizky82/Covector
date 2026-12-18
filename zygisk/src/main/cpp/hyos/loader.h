@@ -2,11 +2,15 @@
 // In-app loader for HyperOS native modules (runs in the app process, post-specialization).
 //
 // OnAppSpecialized (strong definition, overrides the weak default in zn_entry.cpp):
-//   target uid check -> connectCompanion -> Request -> Reply + one lib fd per module (SCM_RIGHTS,
-//   bounded by recv_timeout_ms) -> for each module in order: android_dlopen_ext(fd), dlsym
-//   vxh_module_init, call it, close the fd, send one kDone frame -> close the connection.
-// kDone is sent after init RETURNS (whatever it returned) and also when dlopen/dlsym failed: only a
-// crash/hang during load or init leaves the companion's sentinel in place.
+//   target uid check -> connectCompanion -> Request -> Reply + one lib fd per entry (SCM_RIGHTS,
+//   bounded by recv_timeout_ms) -> HostInstallLoaderHooks() once -> for each entry in order:
+//   android_dlopen_ext(fd, "/vxh/<modulePkg>/<lib_name>"), dlsym native_init, call it with
+//   HostEntries(), register a non-null returned callback via HostAddCallback (which delivers the module's own
+//   (/vxh/<pkg>/<lib>, handle) first, then replays the libraries already loaded, including earlier
+//   modules' libs), close the fd, send one kDone frame
+//   -> close the connection.
+// kDone is sent exactly once per entry after native_init RETURNS (whatever it returned) and also
+// when dlopen/dlsym failed: only a crash/hang during load or init leaves the companion's sentinel.
 //
 // fd fallback: the lib fd is a memfd created by the daemon in ITS SELinux domain, which the app
 // domain may be unable to map executable. If android_dlopen_ext(fd) fails, the loader copies the
@@ -18,6 +22,7 @@
 #include <string>
 
 #include "../include/zygisk_next_api.h"
+#include "native_host.h"
 
 namespace vector::hyos {
 
@@ -39,15 +44,19 @@ struct LoaderEnv {
     size_t max_copy_bytes = kMaxLibCopyBytes;  // fallback copy cap
     int recv_timeout_ms = kLoaderRecvTimeoutMs;  // send Request + receive whole Reply and fds
     int done_timeout_ms = 1000;  // per kDone frame send
+    const HostEnv* host_env = nullptr;  // tests: lib lister / noload seams for the native host
 };
 
 // Runs the whole load sequence. Never throws.
 void RunLoader(const ZnHyosAppSpecializeArgs* args, const ZygiskNextAPI* api, void* self_handle,
                const LoaderEnv& env);
 
-// Name passed to android_dlopen_ext: unique per module so that two modules whose libs share a
-// soname (all are libvxh_module.so) are not deduplicated by the linker. Only [A-Za-z0-9._-].
-std::string SyntheticLibName(const std::string& id, const std::string& lib_name);
+// Module package of a daemon module id "<modulePkg>:<lib>": everything before the last ':' (empty
+// if there is none).
+std::string ModulePkgFromId(const std::string& id);
+// Name given to the linker for the module lib: "/vxh/<modulePkg>/<lib_name>". Unique per module
+// (two modules may ship the same basename) and ends with the basename.
+std::string LinkerNameFor(const std::string& id, const std::string& lib_name);
 
 // Test hooks. SetLoaderEnvForTest(nullptr) restores the default env.
 void SetLoaderEnvForTest(const LoaderEnv* env);

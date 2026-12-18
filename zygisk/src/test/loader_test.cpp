@@ -1,4 +1,4 @@
-// Multi-TU host test: see loader_test.srcs (loader.cpp, sdk_impl.cpp, zn_entry.cpp and protocol.cpp
+// Multi-TU host test: see loader_test.srcs (loader.cpp, native_host.cpp, zn_entry.cpp and protocol.cpp
 // are compiled as separate translation units, so the strong OnAppSpecialized in loader.cpp must win
 // over the weak default in zn_entry.cpp at link time).
 #include <fcntl.h>
@@ -16,9 +16,10 @@
 #include <sys/syscall.h>
 #include <vector>
 
-#include "../sdk/vector_hyos_sdk.h"
 #include "main/cpp/hyos/companion.h"  // constants only (timeout ordering)
 #include "main/cpp/hyos/loader.h"
+#include "main/cpp/hyos/native_abi.h"
+#include "main/cpp/hyos/native_host.h"
 #include "main/cpp/hyos/protocol.h"
 #include "main/cpp/hyos/zn_entry.h"
 
@@ -53,6 +54,7 @@ struct DlopenCall {
 };
 static std::vector<DlopenCall> g_dlopen_calls;
 static std::vector<bool> g_dlopen_fail;  // per call index
+static std::vector<bool> g_dlopen_ok;    // per call index: did it succeed
 static std::set<ino_t> g_fail_inos;      // dlopen of these inodes fails
 static bool g_fail_copies = false;       // dlopen of app-side memfd copies fails
 static std::set<ino_t> g_copy_inos;      // inodes created by FakeMemfd
@@ -69,10 +71,10 @@ static void* FakeDlopen(const char* name, int fd) {
         if (r > 0) bytes.assign(b, static_cast<size_t>(r));
     }
     g_dlopen_calls.push_back({name, st.st_ino, bytes});
-    if (i < g_dlopen_fail.size() && g_dlopen_fail[i]) return nullptr;
-    if (g_fail_inos.count(st.st_ino)) return nullptr;
-    if (g_fail_copies && g_copy_inos.count(st.st_ino)) return nullptr;
-    return &g_handles[i];
+    bool fail = (i < g_dlopen_fail.size() && g_dlopen_fail[i]) || g_fail_inos.count(st.st_ino) ||
+                (g_fail_copies && g_copy_inos.count(st.st_ino));
+    g_dlopen_ok.push_back(!fail);
+    return fail ? nullptr : &g_handles[i];
 }
 static int RealMemfd(const char* name, unsigned flags) {
     return static_cast<int>(syscall(__NR_memfd_create, name, flags));
@@ -91,29 +93,51 @@ static int FakeMemfd(const char* name, unsigned flags) {
     return fd;
 }
 
+// native_init fakes. Handle index I selects the behaviour of the lib loaded as the I-th dlopen.
 struct InitCall {
     int handle_index;
-    std::string package;
-    std::string config;
-    int version;
+    uint32_t version;
+    bool hook_set, unhook_set;
+};
+struct CbCall {
+    int cb;  // which recording callback
+    std::string name;
+    void* handle;
 };
 static std::vector<InitCall> g_init_calls;
-static std::vector<int> g_init_ret;  // per handle index
-static std::vector<const vxh_api*> g_init_apis;
+static std::vector<CbCall> g_cb_calls;
+enum class Ni { kCallback, kNull, kMissing };
+static std::vector<Ni> g_ni_mode;  // per handle index; default kCallback
 template <int I>
-static int FakeInit(const vxh_api* api) {
-    g_init_calls.push_back({I, api->package_name, api->get_config(), api->version});
-    g_init_apis.push_back(api);
-    return I < static_cast<int>(g_init_ret.size()) ? g_init_ret[I] : 0;
+static void FakeCb(const char* name, void* handle) { g_cb_calls.push_back({I, name, handle}); }
+template <int I>
+static NativeOnModuleLoaded FakeInit(const NativeAPIEntries* e) {
+    g_init_calls.push_back({I, e->version, e->hookFunc != nullptr, e->unhookFunc != nullptr});
+    return I < static_cast<int>(g_ni_mode.size()) && g_ni_mode[I] == Ni::kNull ? nullptr : &FakeCb<I>;
 }
-using InitFn = int (*)(const vxh_api*);
+using InitFn = NativeOnModuleLoaded (*)(const NativeAPIEntries*);
 static InitFn kInits[] = {&FakeInit<0>, &FakeInit<1>, &FakeInit<2>, &FakeInit<3>};
 static std::vector<std::string> g_dlsym_names;
 static void* FakeDlsym(void* h, const char* sym) {
     g_dlsym_names.emplace_back(sym);
     int i = static_cast<int*>(h) - g_handles;
     assert(i >= 0 && i < 4);
+    if (std::string(sym) != "native_init") return nullptr;
+    if (i < static_cast<int>(g_ni_mode.size()) && g_ni_mode[i] == Ni::kMissing) return nullptr;
     return reinterpret_cast<void*>(kInits[i]);
+}
+
+// Host fakes: the "loaded libraries" are the successful dlopens; noload resolves them to handles.
+static std::vector<LoadedLib> FakeList() {
+    std::vector<LoadedLib> v;
+    for (size_t i = 0; i < g_dlopen_calls.size(); ++i)
+        if (g_dlopen_ok[i]) v.push_back({g_dlopen_calls[i].name, 0x1000 + i});
+    return v;
+}
+static void* FakeNoload(const char* name) {
+    for (size_t i = 0; i < g_dlopen_calls.size(); ++i)
+        if (g_dlopen_ok[i] && g_dlopen_calls[i].name == name) return &g_handles[i];
+    return nullptr;
 }
 
 static ZygiskNextAPI MakeApi() {
@@ -128,6 +152,10 @@ static LoaderEnv MakeEnv() {
     e.dlopen_fd = &FakeDlopen;
     e.dlsym = &FakeDlsym;
     e.memfd_create_fn = &FakeMemfd;
+    static HostEnv h;
+    h.list_libs = &FakeList;
+    h.noload_fn = &FakeNoload;
+    e.host_env = &h;
     return e;
 }
 
@@ -141,6 +169,10 @@ static void Reset() {
     g_connect_handle = nullptr;
     g_dlopen_calls.clear();
     g_dlopen_fail.clear();
+    g_dlopen_ok.clear();
+    g_cb_calls.clear();
+    g_ni_mode.clear();
+    HostResetForTest();
     g_fail_inos.clear();
     g_fail_copies = false;
     g_copy_inos.clear();
@@ -148,8 +180,6 @@ static void Reset() {
     g_memfd_calls = 0;
     g_memfd_flags = 0;
     g_init_calls.clear();
-    g_init_ret.clear();
-    g_init_apis.clear();
     g_dlsym_names.clear();
     if (g_peer >= 0) close(g_peer);
     g_peer = -1;
@@ -327,79 +357,146 @@ static void FdCountMismatch_NoLoadAndFdsClosed() {
     ZygiskNextAPI api = MakeApi();
     PipeLib lib;
     SendFrameWithFds(g_peer,
-                     EncodeReply({{"a", "libvxh_module.so", ""}, {"b", "libvxh_module.so", ""}}),
+                     EncodeReply({{"a:l.so", "l.so", ""}, {"b:l.so", "l.so", ""}}),
                      {lib.w});
     Run(api, MakeEnv());
+    ExpectRequest(10123, "com.miui.weather2", "com.miui.weather2:remote");
     assert(g_dlopen_calls.empty());
     assert(g_init_calls.empty());
     assert(lib.AllWritersClosed());
+    assert((ReadDones() == std::vector<std::string>{"a:l.so", "b:l.so"}));
     assert(IsClosedFd(g_companion_fd));
 }
 
-static void HappyPath_LoadsEachModuleInOrder_WithConfig() {
+// Bad lib names and ids without ':' are load failures: fd closed, nothing dlopened, kDone sent.
+static void MalformedEntries_NotLoaded_DoneStillSent() {
+    Reset();
+    ZygiskNextAPI api = MakeApi();
+    PipeLib a, b, c, d, e;
+    SendFrameWithFds(g_peer,
+                     EncodeReply({{"nocolon", "l.so", ""}, {"p:../x.so", "../x.so", ""},
+                                  {"p:a/b.so", "a/b.so", ""}, {"p:lib.txt", "lib.txt", ""},
+                                  {"p:ok.so", "ok.so", ""}}),
+                     {a.w, b.w, c.w, d.w, e.w});
+    Run(api, MakeEnv());
+    ExpectRequest(10123, "com.miui.weather2", "com.miui.weather2:remote");
+    assert(g_dlopen_calls.size() == 1 && g_dlopen_calls[0].name == "/vxh/p/ok.so");
+    assert(a.AllWritersClosed() && b.AllWritersClosed() && c.AllWritersClosed());
+    assert(d.AllWritersClosed() && e.AllWritersClosed());
+    assert((ReadDones() == std::vector<std::string>{"nocolon", "p:../x.so", "p:a/b.so",
+                                                    "p:lib.txt", "p:ok.so"}));
+}
+
+// (a) native_init is called once per module with version-2 entries; a returned callback is
+// registered and replayed (the module's own lib is loaded, so it sees itself); one kDone per id.
+static void NativeInit_CallbackRegisteredAndReplayed() {
     Reset();
     ZygiskNextAPI api = MakeApi();
     PipeLib a, b;
     SendFrameWithFds(g_peer,
-                     EncodeReply({{"mod.a", "libvxh_module.so", "cfg-a"},
-                                  {"mod/b", "libvxh_module.so", ""}}),
+                     EncodeReply({{"com.a.b:libfoo.so", "libfoo.so", ""},
+                                  {"com.c.d:libbar.so", "libbar.so", ""}}),
                      {a.w, b.w});
     Run(api, MakeEnv());
     ExpectRequest(10123, "com.miui.weather2", "com.miui.weather2:remote");
     assert(g_dlopen_calls.size() == 2);
-    assert(g_dlopen_calls[0].name == "vxh_mod.a_libvxh_module.so");
+    assert(g_dlopen_calls[0].name == "/vxh/com.a.b/libfoo.so");
     assert(g_dlopen_calls[0].ino == a.ino);
-    assert(g_dlopen_calls[1].name == "vxh_mod_b_libvxh_module.so");
+    assert(g_dlopen_calls[1].name == "/vxh/com.c.d/libbar.so");
     assert(g_dlopen_calls[1].ino == b.ino);
-    assert((g_dlsym_names == std::vector<std::string>{"vxh_module_init", "vxh_module_init"}));
+    assert((g_dlsym_names == std::vector<std::string>{"native_init", "native_init"}));
     assert(g_init_calls.size() == 2);
-    assert(g_init_calls[0].handle_index == 0);
-    assert(g_init_calls[0].package == "com.miui.weather2");
-    assert(g_init_calls[0].config == "cfg-a");
-    assert(g_init_calls[0].version == VXH_API_VERSION);
-    assert(g_init_calls[1].handle_index == 1);
-    assert(g_init_calls[1].package == "com.miui.weather2");
-    assert(g_init_calls[1].config == "");
-    // Per-module API storage outlives the call and keeps each module's own config.
-    assert(std::string(g_init_apis[0]->get_config()) == "cfg-a");
-    assert(std::string(g_init_apis[1]->get_config()) == "");
-    assert(std::string(g_init_apis[0]->package_name) == "com.miui.weather2");
-    assert(g_init_apis[0]->hook_symbol && g_init_apis[0]->hook_offset &&
-           g_init_apis[0]->on_lib_loaded && g_init_apis[0]->log);
+    assert(g_init_calls[0].handle_index == 0 && g_init_calls[1].handle_index == 1);
+    for (const auto& c : g_init_calls) assert(c.version == 2 && c.hook_set && c.unhook_set);
+    // Replay: callback 0 registered while lib 0 was loaded -> sees lib 0 (not yet lib 1 ...).
+    int cb0_self = 0, cb1_self = 0, cb1_sees_lib0 = 0;
+    for (const auto& c : g_cb_calls) {
+        if (c.cb == 1 && c.name == "/vxh/com.a.b/libfoo.so" && c.handle == &g_handles[0]) ++cb1_sees_lib0;
+        if (c.cb == 0 && c.name == "/vxh/com.a.b/libfoo.so" && c.handle == &g_handles[0]) ++cb0_self;
+        if (c.cb == 1 && c.name == "/vxh/com.c.d/libbar.so" && c.handle == &g_handles[1]) ++cb1_self;
+    }
+    assert(cb0_self == 1 && cb1_self == 1);
+    assert(cb1_sees_lib0 == 1);  // a later module's callback is told about the earlier module's lib
     assert(a.AllWritersClosed());
     assert(b.AllWritersClosed());
-    assert((ReadDones() == std::vector<std::string>{"mod.a", "mod/b"}));
+    assert((ReadDones() == std::vector<std::string>{"com.a.b:libfoo.so", "com.c.d:libbar.so"}));
 }
 
-static void InitReturnsNonZero_LoggedAndContinues_DoneStillSent() {
+// (b) no native_init symbol: logged, no callback, kDone still sent, next module still loads.
+static void NativeInitMissing_DoneStillSent_NoCallback() {
     Reset();
     ZygiskNextAPI api = MakeApi();
-    g_init_ret = {7, 0};
+    g_ni_mode = {Ni::kMissing, Ni::kCallback};
     PipeLib a, b;
-    SendFrameWithFds(g_peer, EncodeReply({{"a", "l.so", ""}, {"b", "l.so", ""}}), {a.w, b.w});
+    SendFrameWithFds(g_peer, EncodeReply({{"p:l.so", "l.so", ""}, {"q:l.so", "l.so", ""}}),
+                     {a.w, b.w});
+    Run(api, MakeEnv());
+    ExpectRequest(10123, "com.miui.weather2", "com.miui.weather2:remote");
+    assert(g_init_calls.size() == 1 && g_init_calls[0].handle_index == 1);
+    assert(LogContains("module p:l.so does not export native_init"));
+    for (const auto& c : g_cb_calls) assert(c.cb == 1);
+    assert((ReadDones() == std::vector<std::string>{"p:l.so", "q:l.so"}));
+}
+
+// (c) native_init returns nullptr: no callback registered, kDone sent.
+static void NativeInitReturnsNull_DoneStillSent_NoCallback() {
+    Reset();
+    ZygiskNextAPI api = MakeApi();
+    g_ni_mode = {Ni::kNull, Ni::kCallback};
+    PipeLib a, b;
+    SendFrameWithFds(g_peer, EncodeReply({{"p:l.so", "l.so", ""}, {"q:l.so", "l.so", ""}}),
+                     {a.w, b.w});
     Run(api, MakeEnv());
     ExpectRequest(10123, "com.miui.weather2", "com.miui.weather2:remote");
     assert(g_init_calls.size() == 2);
-    assert(LogContains("module a init returned 7"));
-    assert((ReadDones() == std::vector<std::string>{"a", "b"}));
+    assert(!g_cb_calls.empty());
+    for (const auto& c : g_cb_calls) assert(c.cb == 1);
+    assert((ReadDones() == std::vector<std::string>{"p:l.so", "q:l.so"}));
 }
 
+// (d) same lib basename from two modules: distinct linker names, both loaded.
+static void SameLibNameTwoModules_DistinctLinkerNames() {
+    Reset();
+    ZygiskNextAPI api = MakeApi();
+    PipeLib a, b;
+    SendFrameWithFds(g_peer,
+                     EncodeReply({{"a:libX.so", "libX.so", ""}, {"b:libX.so", "libX.so", ""}}),
+                     {a.w, b.w});
+    Run(api, MakeEnv());
+    ExpectRequest(10123, "com.miui.weather2", "com.miui.weather2:remote");
+    assert(g_dlopen_calls.size() == 2);
+    assert(g_dlopen_calls[0].name == "/vxh/a/libX.so");
+    assert(g_dlopen_calls[1].name == "/vxh/b/libX.so");
+    assert(g_init_calls.size() == 2);
+    assert((ReadDones() == std::vector<std::string>{"a:libX.so", "b:libX.so"}));
+}
+
+// modulePkg is the id up to the LAST ':'.
+static void ModulePkgIsUpToLastColon() {
+    assert(ModulePkgFromId("a:b:libX.so") == "a:b");
+    assert(ModulePkgFromId("com.a:libX.so") == "com.a");
+    assert(ModulePkgFromId("nocolon").empty());
+    assert(LinkerNameFor("p:q", "libX.so") == "/vxh/p/libX.so");
+}
+
+// (e) dlopen failure for one entry: others still processed, kDone for both.
 static void DlopenFails_DoneStillSent_NextModuleStillLoads() {
     Reset();
     ZygiskNextAPI api = MakeApi();
     g_dlopen_fail = {true, false};
     PipeLib a, b;
-    SendFrameWithFds(g_peer, EncodeReply({{"a", "l.so", ""}, {"b", "l.so", "x"}}), {a.w, b.w});
+    SendFrameWithFds(g_peer, EncodeReply({{"a:l.so", "l.so", ""}, {"b:l.so", "l.so", ""}}),
+                     {a.w, b.w});
     Run(api, MakeEnv());
     ExpectRequest(10123, "com.miui.weather2", "com.miui.weather2:remote");
+    // a: first try + app-side copy retry (pipe is not a regular file: no copy), then b.
     assert(g_dlopen_calls.size() == 2);
     assert(g_init_calls.size() == 1);
     assert(g_init_calls[0].handle_index == 1);
-    assert(g_init_calls[0].config == "x");
-    assert(LogContains("dlopen failed for module a"));
+    assert(LogContains("dlopen failed for module a:l.so"));
     assert(a.AllWritersClosed());
     assert(b.AllWritersClosed());
-    assert((ReadDones() == std::vector<std::string>{"a", "b"}));
+    assert((ReadDones() == std::vector<std::string>{"a:l.so", "b:l.so"}));
 }
 
 static void DoneFramesSentExactlyOnePerModule() {
@@ -407,7 +504,7 @@ static void DoneFramesSentExactlyOnePerModule() {
     ZygiskNextAPI api = MakeApi();
     PipeLib l0, l1, l2;
     SendFrameWithFds(g_peer,
-                     EncodeReply({{"m0", "l.so", ""}, {"m1", "l.so", ""}, {"m2", "l.so", ""}}),
+                     EncodeReply({{"m0:l.so", "l.so", ""}, {"m1:l.so", "l.so", ""}, {"m2:l.so", "l.so", ""}}),
                      {l0.w, l1.w, l2.w});
     Run(api, MakeEnv());
     ExpectRequest(10123, "com.miui.weather2", "com.miui.weather2:remote");
@@ -419,7 +516,7 @@ static void DoneFramesSentExactlyOnePerModule() {
         assert(DecodeDone(f.data(), f.size(), &id));
         ids.push_back(id);
     }
-    assert((ids == std::vector<std::string>{"m0", "m1", "m2"}));
+    assert((ids == std::vector<std::string>{"m0:l.so", "m1:l.so", "m2:l.so"}));
     assert(!ReadFrame(g_peer, &f));  // nothing more: EOF
 }
 
@@ -427,13 +524,13 @@ static void ConnectionClosedAfterLastDone() {
     Reset();
     ZygiskNextAPI api = MakeApi();
     PipeLib a;
-    SendFrameWithFds(g_peer, EncodeReply({{"a", "l.so", ""}}), {a.w});
+    SendFrameWithFds(g_peer, EncodeReply({{"a:l.so", "l.so", ""}}), {a.w});
     Run(api, MakeEnv());
     ExpectRequest(10123, "com.miui.weather2", "com.miui.weather2:remote");
     std::vector<uint8_t> f;
     assert(ReadFrame(g_peer, &f));
     std::string id;
-    assert(DecodeDone(f.data(), f.size(), &id) && id == "a");
+    assert(DecodeDone(f.data(), f.size(), &id) && id == "a:l.so");
     assert(PeerSeesEof());
     assert(IsClosedFd(g_companion_fd));
 }
@@ -482,15 +579,15 @@ static void StrongOnAppSpecializedOverridesWeak() {
     LoaderEnv env = MakeEnv();
     SetLoaderEnvForTest(&env);
     PipeLib a;
-    SendFrameWithFds(g_peer, EncodeReply({{"a", "l.so", "c"}}), {a.w});
+    SendFrameWithFds(g_peer, EncodeReply({{"a:l.so", "l.so", ""}}), {a.w});
     g_registered_cb(&kArgs);
     SetLoaderEnvForTest(nullptr);
     assert(!LogContains("default no-op"));
     assert(g_connect_calls == 1);
     assert(g_connect_handle == &handle);
-    assert(g_init_calls.size() == 1 && g_init_calls[0].config == "c");
+    assert(g_init_calls.size() == 1 && g_init_calls[0].handle_index == 0);
     ExpectRequest(10123, "com.miui.weather2", "com.miui.weather2:remote");
-    assert((ReadDones() == std::vector<std::string>{"a"}));
+    assert((ReadDones() == std::vector<std::string>{"a:l.so"}));
     ResetForTest();
     assert(Api() == nullptr);
 }
@@ -516,7 +613,7 @@ static void DlopenFailsFirst_CopyAndRetrySucceeds() {
     MemLib a(content);
     g_fail_inos = {a.ino};
     lseek(a.fd, 17, SEEK_SET);  // the loader must rewind before copying
-    SendFrameWithFds(g_peer, EncodeReply({{"a", "libvxh_module.so", "cfg"}}), {a.fd});
+    SendFrameWithFds(g_peer, EncodeReply({{"a:libmodule.so", "libmodule.so", ""}}), {a.fd});
     Run(api, MakeEnv());
     ExpectRequest(10123, "com.miui.weather2", "com.miui.weather2:remote");
     assert(g_dlopen_calls.size() == 2);
@@ -527,10 +624,10 @@ static void DlopenFailsFirst_CopyAndRetrySucceeds() {
     assert(g_dlopen_calls[1].bytes == content);  // the copy's bytes equal the original's
     assert(g_memfd_calls == 1);
     assert(g_memfd_flags & 1u);  // MFD_CLOEXEC
-    assert(g_init_calls.size() == 1 && g_init_calls[0].config == "cfg");
+    assert(g_init_calls.size() == 1 && g_init_calls[0].handle_index == 1);
     assert(LogContains("app-side memfd copy"));
     assert(g_copy_fds.size() == 1 && IsClosedFd(g_copy_fds[0]));
-    assert((ReadDones() == std::vector<std::string>{"a"}));
+    assert((ReadDones() == std::vector<std::string>{"a:libmodule.so"}));
 }
 
 static void DlopenFailsBoth_DoneStillSent_NextModuleLoads() {
@@ -539,7 +636,7 @@ static void DlopenFailsBoth_DoneStillSent_NextModuleLoads() {
     MemLib a("AAAA"), b("BBBB");
     g_fail_inos = {a.ino};
     g_fail_copies = true;
-    SendFrameWithFds(g_peer, EncodeReply({{"a", "l.so", ""}, {"b", "l.so", "x"}}), {a.fd, b.fd});
+    SendFrameWithFds(g_peer, EncodeReply({{"a:l.so", "l.so", ""}, {"b:l.so", "l.so", ""}}), {a.fd, b.fd});
     Run(api, MakeEnv());
     ExpectRequest(10123, "com.miui.weather2", "com.miui.weather2:remote");
     assert(g_dlopen_calls.size() == 3);  // a, a's copy, b
@@ -547,10 +644,10 @@ static void DlopenFailsBoth_DoneStillSent_NextModuleLoads() {
     assert(g_dlopen_calls[1].bytes == "AAAA");
     assert(g_dlopen_calls[2].ino == b.ino);
     assert(g_memfd_calls == 1);  // b loaded first try: no copy
-    assert(g_init_calls.size() == 1 && g_init_calls[0].config == "x");
-    assert(LogContains("dlopen failed for module a"));
+    assert(g_init_calls.size() == 1 && g_init_calls[0].handle_index == 2);
+    assert(LogContains("dlopen failed for module a:l.so"));
     assert(g_copy_fds.size() == 1 && IsClosedFd(g_copy_fds[0]));
-    assert((ReadDones() == std::vector<std::string>{"a", "b"}));
+    assert((ReadDones() == std::vector<std::string>{"a:l.so", "b:l.so"}));
 }
 
 static void CopyOverCap_NotAttempted() {
@@ -560,14 +657,14 @@ static void CopyOverCap_NotAttempted() {
     g_fail_inos = {a.ino};
     LoaderEnv env = MakeEnv();
     env.max_copy_bytes = 4;
-    SendFrameWithFds(g_peer, EncodeReply({{"a", "l.so", ""}}), {a.fd});
+    SendFrameWithFds(g_peer, EncodeReply({{"a:l.so", "l.so", ""}}), {a.fd});
     Run(api, env);
     ExpectRequest(10123, "com.miui.weather2", "com.miui.weather2:remote");
     assert(g_dlopen_calls.size() == 1);
     assert(g_memfd_calls == 0);
     assert(g_init_calls.empty());
     assert(LogContains("too large"));
-    assert((ReadDones() == std::vector<std::string>{"a"}));
+    assert((ReadDones() == std::vector<std::string>{"a:l.so"}));
     assert(LoaderEnv{}.max_copy_bytes == kMaxLibCopyBytes);
     assert(kMaxLibCopyBytes == 64u * 1024 * 1024);
 }
@@ -577,8 +674,12 @@ int main() {
     CompanionFdNegative_NoLoad();
     ReplyEmpty_NoLoad();
     FdCountMismatch_NoLoadAndFdsClosed();
-    HappyPath_LoadsEachModuleInOrder_WithConfig();
-    InitReturnsNonZero_LoggedAndContinues_DoneStillSent();
+    NativeInit_CallbackRegisteredAndReplayed();
+    NativeInitMissing_DoneStillSent_NoCallback();
+    NativeInitReturnsNull_DoneStillSent_NoCallback();
+    SameLibNameTwoModules_DistinctLinkerNames();
+    ModulePkgIsUpToLastColon();
+    MalformedEntries_NotLoaded_DoneStillSent();
     DlopenFails_DoneStillSent_NextModuleStillLoads();
     DoneFramesSentExactlyOnePerModule();
     ConnectionClosedAfterLastDone();

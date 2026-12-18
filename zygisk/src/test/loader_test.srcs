@@ -1,5 +1,5 @@
 # Extra translation units (paths relative to this directory), linked with loader_test.cpp.
 ../main/cpp/hyos/loader.cpp
-../main/cpp/hyos/sdk_impl.cpp
+../main/cpp/hyos/native_host.cpp
 ../main/cpp/hyos/zn_entry.cpp
 ../main/cpp/hyos/protocol.cpp

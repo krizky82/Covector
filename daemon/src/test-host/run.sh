@@ -8,7 +8,6 @@ src="$here/../main/kotlin/org/matrix/vector/daemon"
 pure=(
   "$src/env/HyosProtocol.kt"
   "$src/data/HyosSelection.kt"
-  "$src/data/ModuleRuntime.kt"
   "$src/data/HyosDisabledMarkers.kt"
 )
 base="${TMPDIR:-/data/data/com.termux/files/usr/tmp}"

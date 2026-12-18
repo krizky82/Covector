@@ -1,4 +1,4 @@
-// Host test for the HyperOS module selection and identity rules (pure Kotlin). Run via run.sh.
+// Host test for the HyperOS native_init module selection and identity rules (pure Kotlin).
 import org.matrix.vector.daemon.data.HyosIdentity
 import org.matrix.vector.daemon.data.HyosIdentity.Verdict
 import org.matrix.vector.daemon.data.HyosModule
@@ -17,91 +17,86 @@ private fun test(name: String, body: () -> Unit) {
 private fun row(
     mod: String,
     enabled: Boolean = true,
-    runtime: Int = HyosSelection.RUNTIME_HYOS,
     app: String = "com.miui.weather2",
     user: Int = 0,
     apk: String? = "/data/app/$mod/base.apk",
-) = HyosScopeRow(mod, apk, enabled, runtime, app, user)
+) = HyosScopeRow(mod, apk, enabled, app, user)
+
+private fun mod(pkg: String, lib: String) =
+    HyosModule("$pkg:$lib", pkg, "/data/app/$pkg/base.apk", "lib/arm64-v8a/$lib", lib, "")
 
 fun main() {
-  test("runtime constants") {
-    check(HyosSelection.RUNTIME_XPOSED == 0 && HyosSelection.RUNTIME_HYOS == 1)
-    check(HyosSelection.LIB_NAME == "libvxh_module.so")
+  test("parseNativeList drops comments, blanks, traversal, non-so, dups") {
+    val text = "# c\nlibA.so\n\n../evil.so\n/abs.so\nlibA.so\nnote.txt\n"
+    check(HyosSelection.parseNativeList(text) == listOf("libA.so")) {
+      "${HyosSelection.parseNativeList(text)}"
+    }
+    check(HyosSelection.parseNativeList("  libB.so \r\na\\b.so\nx..y.so\n") == listOf("libB.so"))
   }
 
-  test("select keeps only enabled, hyos, scoped rows") {
+  test("nativeLibs prefers modern, falls back to legacy when absent or empty") {
+    check(HyosSelection.nativeLibs("a.so\n", "b.so\n") == listOf("a.so"))
+    check(HyosSelection.nativeLibs("# nothing\n", "b.so\n") == listOf("b.so"))
+    check(HyosSelection.nativeLibs("../x.so\n", "b.so\n") == listOf("b.so"))
+    check(HyosSelection.nativeLibs(null, "b.so\n") == listOf("b.so"))
+    check(HyosSelection.nativeLibs(null, null).isEmpty())
+    check(HyosSelection.nativeLibs("", "").isEmpty())
+  }
+
+  test("select keeps only enabled rows for exact pkg/user, excludes lspd, sorted") {
     val rows =
         listOf(
-            row("hyos.ok"),
-            row("hyos.disabled", enabled = false),
-            row("xposed.mod", runtime = HyosSelection.RUNTIME_XPOSED),
-            row("hyos.other.app", app = "com.miui.home"),
-            row("hyos.other.user", user = 10),
-            row("hyos.unknown.runtime", runtime = 2),
-        )
-    val got = HyosSelection.select(rows, "com.miui.weather2", 0).map { it.modulePkg }
-    check(got == listOf("hyos.ok")) { "got $got" }
+            row("b.mod"),
+            row("a.mod"),
+            row("a.mod"),
+            row("off.mod", enabled = false),
+            row("other.app", app = "com.miui.home"),
+            row("other.user", user = 10),
+            row("lspd"))
+    val picked = HyosSelection.select(rows, "com.miui.weather2", 0).map { it.modulePkg }
+    check(picked == listOf("a.mod", "b.mod"))
   }
 
-  test("select with no scope rows is empty") {
-    check(HyosSelection.select(emptyList(), "com.miui.weather2", 0).isEmpty())
-    check(HyosSelection.select(listOf(row("hyos.ok")), "com.miui.gallery", 0).isEmpty())
+  test("select is not truncated and tolerates empty apk path") {
+    val rows = (1..20).map { row("m%02d".format(it), apk = "") }
+    check(HyosSelection.select(rows, "com.miui.weather2", 0).size == 20)
+    check(HyosSelection.select(emptyList(), "p", 0).isEmpty())
   }
 
-  test("select scopes by user") {
-    val rows = listOf(row("a", user = 0), row("b", user = 10))
-    check(HyosSelection.select(rows, "com.miui.weather2", 10).map { it.modulePkg } == listOf("b"))
+  test("apk candidates: pm paths win, stored is fallback") {
+    check(HyosSelection.apkCandidates(listOf("/a", null, "/b"), "/c") == listOf("/a", "/b", "/c"))
+    check(HyosSelection.apkCandidates(listOf(null), "") .isEmpty())
+    check(HyosSelection.apkCandidates(listOf("/a"), "/a") == listOf("/a"))
   }
 
-  test("select excludes lspd, dedups, sorted, capped") {
-    val rows = listOf(row("lspd"), row("z.mod"), row("a.mod"), row("a.mod"))
-    check(HyosSelection.select(rows, "com.miui.weather2", 0).map { it.modulePkg } == listOf("a.mod", "z.mod"))
-    val many = (0 until 20).map { row("m%02d".format(it)) }
-    val sel = HyosSelection.select(many, "com.miui.weather2", 0)
-    check(sel.size == HyosProtocol.MAX_MODULES && sel.first().modulePkg == "m00")
+  test("libEntryFor picks first abi present, null when absent") {
+    val lib = "libX.so"
+    val arm64 = "lib/arm64-v8a/libX.so"
+    val arm32 = "lib/armeabi-v7a/libX.so"
+    check(HyosSelection.libEntryFor(listOf("arm64-v8a"), lib) { it == arm64 } == arm64)
+    val both = listOf("arm64-v8a", "armeabi-v7a")
+    check(HyosSelection.libEntryFor(both, lib) { it == arm32 } == arm32)
+    check(HyosSelection.libEntryFor(listOf("arm64-v8a"), lib) { false } == null)
   }
 
-  test("select_includes_row_with_empty_apkPath") {
-    // enableModule stores apk_path "" and ConfigCache never fills it for a HyperOS APK.
-    val rows = listOf(row("blank", apk = ""), row("noapk", apk = null))
-    check(HyosSelection.select(rows, "com.miui.weather2", 0).map { it.modulePkg } == listOf("blank", "noapk"))
+  test("same lib basename in two modules gives distinct ids without slash") {
+    val lib = "libandroidx.graphics.path.so"
+    val mods = listOf(mod("a", lib), mod("b", lib))
+    val entries = HyosSelection.toEntries(mods)
+    check(entries.map { it.id } == listOf("a:$lib", "b:$lib"))
+    check(entries.all { '/' !in it.id && it.libName == lib && it.config == "" })
+    check(mods.map { it.id } == entries.map { it.id })
   }
 
-  test("apk candidates: pm paths win, stored is fallback, none -> skipped") {
-    // no apk anywhere -> nothing to try, so resolve skips the row
-    check(HyosSelection.apkCandidates(emptyList(), "").isEmpty())
-    check(HyosSelection.apkCandidates(emptyList(), null).isEmpty())
-    check(HyosSelection.apkCandidates(listOf("", ""), "").isEmpty())
-    // pm path wins over stored path (tried first)
-    check(HyosSelection.apkCandidates(listOf("/pm/base.apk", "/pm/split.apk"), "/old/base.apk") ==
-        listOf("/pm/base.apk", "/pm/split.apk", "/old/base.apk"))
-    // stored path used when pm gives none
-    check(HyosSelection.apkCandidates(emptyList(), "/old/base.apk") == listOf("/old/base.apk"))
-    // duplicates collapse
-    check(HyosSelection.apkCandidates(listOf("/a.apk"), "/a.apk") == listOf("/a.apk"))
-  }
-
-  test("lib entry picks first abi present") {
-    val present = setOf("lib/armeabi-v7a/libvxh_module.so", "lib/arm64-v8a/libvxh_module.so", "lib/x86/libother.so")
-    check(HyosSelection.libEntryFor(listOf("arm64-v8a", "armeabi-v7a")) { it in present } ==
-        "lib/arm64-v8a/libvxh_module.so")
-    check(HyosSelection.libEntryFor(listOf("x86_64", "armeabi-v7a")) { it in present } ==
-        "lib/armeabi-v7a/libvxh_module.so")
-    check(HyosSelection.libEntryFor(listOf("x86")) { it in present } == null)
-    check(HyosSelection.libEntryFor(emptyList()) { true } == null)
+  test("cap of 20 returns 16 in order") {
+    val mods = (1..20).map { mod("m%02d".format(it), "libx.so") }
+    val capped = HyosSelection.cap(mods)
+    check(capped.size == HyosProtocol.MAX_MODULES && capped == mods.take(16))
+    check(HyosSelection.cap(mods.take(3)) == mods.take(3))
   }
 
   test("entries map module to reply entry") {
-    val mods = listOf(HyosModule("com.mod", "/a.apk", "lib/arm64-v8a/libvxh_module.so", "cfg"))
-    check(HyosSelection.toEntries(mods) == listOf(ModuleEntry("com.mod", "libvxh_module.so", "cfg")))
-  }
-
-  test("config over limit becomes empty") {
-    check(HyosSelection.clampConfig("x".repeat(4096)).length == 4096)
-    check(HyosSelection.clampConfig("x".repeat(4097)) == "")
-    check(HyosSelection.clampConfig(null) == "")
-    // limit is on UTF-8 bytes, not chars
-    check(HyosSelection.clampConfig("é".repeat(2049)) == "")
+    check(HyosSelection.toEntries(listOf(mod("a", "l.so"))) == listOf(ModuleEntry("a:l.so", "l.so", "")))
   }
 
   // Owner lookup stub: weather2 is uid 10143 in user 0 and 1010143 in user 10.

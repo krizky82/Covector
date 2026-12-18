@@ -1,6 +1,5 @@
 package org.matrix.vector.daemon.data
 
-import java.nio.charset.StandardCharsets
 import org.matrix.vector.daemon.env.HyosProtocol
 
 // Pure Kotlin (no `android.*`): the decisions behind the HyperOS module service, kept apart from
@@ -8,13 +7,16 @@ import org.matrix.vector.daemon.env.HyosProtocol
 // `daemon/src/test-host/run.sh`. [HyosModules] and `HyosSocketServer` only gather inputs for these
 // functions and act on what they return.
 
-/** One HyperOS module to load into a target, as served by `HyosSocketServer`. */
+/** One native_init library of one Xposed module to load into a target, as served by `HyosSocketServer`. */
 data class HyosModule(
-    /** The module's package name; the protocol's module id. */
+    /** The protocol's entry id: `"<modulePkg>:<libName>"`, never containing `/`. */
     val id: String,
+    val modulePkg: String,
     val apkPath: String,
-    /** The zip entry holding the library, e.g. `lib/arm64-v8a/libvxh_module.so`. */
+    /** The zip entry holding the library, e.g. `lib/arm64-v8a/libfoo.so`. */
     val libEntry: String,
+    /** The library's basename, sent as `lib_name`. */
+    val libName: String,
     val config: String,
 )
 
@@ -23,65 +25,71 @@ data class HyosScopeRow(
     val modulePkg: String,
     val apkPath: String?,
     val enabled: Boolean,
-    val runtime: Int,
     val appPkg: String,
     val userId: Int,
 )
 
 object HyosSelection {
-  /** Values of `modules.runtime`. */
-  const val RUNTIME_XPOSED = 0
-  const val RUNTIME_HYOS = 1
-
-  /** The one library a HyperOS module ships per ABI, and the `lib_name` sent in a Reply. */
-  const val LIB_NAME = "libvxh_module.so"
-
   /** The framework's own row in `modules`, never a module. */
   private const val SELF = "lspd"
 
   /**
-   * The rows that make a module load into ([pkg], [userId]): enabled, HyperOS runtime, and a scope
-   * row naming exactly that package and user. One per module, ordered by module package so the
-   * reply is stable, and no more than the protocol can carry.
+   * The rows that make a module load into ([pkg], [userId]): enabled, and a scope row naming
+   * exactly that package and user. One per module, ordered by module package so the reply is
+   * stable. Not truncated: the protocol limit applies to libraries, see [cap].
    */
   fun select(rows: List<HyosScopeRow>, pkg: String, userId: Int): List<HyosScopeRow> =
       rows
           .asSequence()
-          .filter { it.enabled && it.runtime == RUNTIME_HYOS }
+          .filter { it.enabled }
           .filter { it.appPkg == pkg && it.userId == userId }
-          // No apk_path test here: enableModule stores "" and ConfigCache never fills it in for a
-          // HyperOS APK (it has no xposed_init / java_init.list). HyosModules.resolve finds the
-          // APK through [apkCandidates] and skips the row only when there is none anywhere.
+          // No apk_path test: the stored path may be "" or stale; HyosModules finds the APK
+          // through [apkCandidates] and skips the module only when there is none anywhere.
           .filter { it.modulePkg != SELF }
           .distinctBy { it.modulePkg }
           .sortedBy { it.modulePkg }
-          .take(HyosProtocol.MAX_MODULES)
           .toList()
 
   /**
-   * The APKs to search for a module's library, in order: what the package manager reports now
+   * The library basenames a `native_init.list` / `assets/native_init` declares: one per line,
+   * trimmed, `#` comments and blanks dropped. Anything that is not a plain `*.so` basename
+   * (path separators, `..`) is dropped, so a module cannot name another path.
+   */
+  fun parseNativeList(text: String): List<String> =
+      text
+          .lineSequence()
+          .map { it.trim() }
+          .filter { it.isNotEmpty() && !it.startsWith("#") }
+          .filter { '/' !in it && '\\' !in it && ".." !in it && it.endsWith(".so") }
+          .distinct()
+          .toList()
+
+  /**
+   * The libraries a module declares: the modern list ([modern], `META-INF/xposed/native_init.list`)
+   * when it yields any, else the legacy one ([legacy], `assets/native_init`). Null means the file
+   * is absent or unreadable.
+   */
+  fun nativeLibs(modern: String?, legacy: String?): List<String> =
+      modern?.let(::parseNativeList)?.takeIf { it.isNotEmpty() }
+          ?: legacy?.let(::parseNativeList).orEmpty()
+
+  /**
+   * The APKs to search for a module's libraries, in order: what the package manager reports now
    * (base, then splits) first, then the path stored in `modules.apk_path`, which may be stale or
    * "". Empty means no APK anywhere, and the module is skipped.
    */
   fun apkCandidates(pmPaths: List<String?>, storedPath: String?): List<String> =
       (pmPaths + storedPath).filterNotNull().filter { it.isNotEmpty() }.distinct()
 
-  fun libEntryName(abi: String) = "lib/$abi/$LIB_NAME"
+  /** The entry to extract for the first ABI in [abis] (preference order) the APK carries, or null. */
+  fun libEntryFor(abis: List<String>, libName: String, hasEntry: (String) -> Boolean): String? =
+      abis.asSequence().map { "lib/$it/$libName" }.firstOrNull(hasEntry)
 
-  /**
-   * The entry to extract for the first ABI in [abis] (preference order) the APK carries, or null.
-   */
-  fun libEntryFor(abis: List<String>, hasEntry: (String) -> Boolean): String? =
-      abis.asSequence().map(::libEntryName).firstOrNull(hasEntry)
-
-  /** A config that does not fit a protocol string is dropped rather than truncated. */
-  fun clampConfig(config: String?): String {
-    if (config == null) return ""
-    return if (config.toByteArray(StandardCharsets.UTF_8).size > HyosProtocol.MAX_STR) "" else config
-  }
+  /** No more libraries than one reply can carry; order preserved. */
+  fun cap(mods: List<HyosModule>): List<HyosModule> = mods.take(HyosProtocol.MAX_MODULES)
 
   fun toEntries(mods: List<HyosModule>): List<HyosProtocol.ModuleEntry> =
-      mods.map { HyosProtocol.ModuleEntry(it.id, LIB_NAME, it.config) }
+      mods.map { HyosProtocol.ModuleEntry(it.id, it.libName, it.config) }
 }
 
 /**

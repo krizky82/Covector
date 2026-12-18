@@ -1,16 +1,11 @@
 package org.matrix.vector.daemon.data
 
 import android.content.ContentValues
-import android.content.pm.PackageManager
 import android.database.sqlite.SQLiteDatabase
 import android.util.Log
 import java.io.File
-import java.util.zip.ZipFile
 import org.matrix.vector.ipc.ScopeEntry
-import org.matrix.vector.daemon.system.MATCH_ALL_FLAGS
 import org.matrix.vector.daemon.system.NotificationManager
-import org.matrix.vector.daemon.system.getPackageInfoCompat
-import org.matrix.vector.daemon.system.packageManager
 
 private const val TAG = "VectorModuleDatabase"
 
@@ -114,15 +109,8 @@ object ModuleDatabase {
     return result
   }
 
-  /**
-   * One enabled module, as configured. The path is what was last resolved, and may be stale.
-   * [runtime] is `modules.runtime` ([HyosSelection.RUNTIME_XPOSED] unless read).
-   */
-  data class EnabledModuleRow(
-      val packageName: String,
-      val apkPath: String?,
-      val runtime: Int = HyosSelection.RUNTIME_XPOSED,
-  )
+  /** One enabled module, as configured. The path is what was last resolved, and may be stale. */
+  data class EnabledModuleRow(val packageName: String, val apkPath: String?)
 
   /** One line of a module's scope: which app, for which user. */
   data class ScopeRow(val appPackage: String, val modulePackage: String, val userId: Int)
@@ -137,17 +125,10 @@ object ModuleDatabase {
   fun enabledModuleRows(): List<EnabledModuleRow> {
     val rows = mutableListOf<EnabledModuleRow>()
     dbHelper.readableDatabase
-        .query(
-            "modules",
-            arrayOf("module_pkg_name", "apk_path", "runtime"),
-            "enabled = 1",
-            null,
-            null,
-            null,
-            null)
+        .query("modules", arrayOf("module_pkg_name", "apk_path"), "enabled = 1", null, null, null, null)
         .use { cursor ->
           while (cursor.moveToNext()) {
-            rows += EnabledModuleRow(cursor.getString(0), cursor.getString(1), cursor.getInt(2))
+            rows += EnabledModuleRow(cursor.getString(0), cursor.getString(1))
           }
         }
     return rows
@@ -195,20 +176,15 @@ object ModuleDatabase {
               "1")
           .use { it.moveToFirst() }
 
-  /**
-   * Enabled Xposed modules scoped to the system framework, with the path last resolved for each.
-   *
-   * Xposed only (`runtime = 0`): this feeds an Xposed load into system_server, and a HyperOS
-   * module (`runtime = 1`) is not one — even if its row ever gains a real apk_path.
-   */
+  /** Enabled modules scoped to the system framework, with the path last resolved for each. */
   fun systemServerModuleRows(): List<EnabledModuleRow> {
     val rows = mutableListOf<EnabledModuleRow>()
     dbHelper.readableDatabase
         .query(
             "scope INNER JOIN modules ON scope.mid = modules.mid",
             arrayOf("module_pkg_name", "apk_path"),
-            "app_pkg_name=? AND enabled=1 AND runtime=?",
-            arrayOf("system", HyosSelection.RUNTIME_XPOSED.toString()),
+            "app_pkg_name=? AND enabled=1",
+            arrayOf("system"),
             null,
             null,
             null)
@@ -253,19 +229,12 @@ object ModuleDatabase {
         db.compileStatement("SELECT COUNT(*) FROM modules WHERE module_pkg_name = ?")
             .apply { bindString(1, packageName) }
             .simpleQueryForLong() > 0
-    // Which runtime loads it is decided here, from the APK, because every caller (the manager, the
-    // CLI, a backup restore) hands over only a package name. Null — not a module by the rule, or
-    // the package manager could not answer — leaves the column alone: the default 0 for a new row,
-    // whatever was stored for an existing one. An Xposed module therefore inserts exactly the row
-    // it always did, and an existing one is only ever re-written to the 0 it already holds.
-    val runtime = detectRuntime(packageName)
     if (!exists) {
       val values =
           ContentValues().apply {
             put("module_pkg_name", packageName)
             put("apk_path", "") // defer to cache updating
             put("enabled", 1)
-            if (runtime == ModuleRuntime.HYOS) put("runtime", HyosSelection.RUNTIME_HYOS)
           }
       // `insert` answers -1 rather than throwing: it catches the SQLException itself and logs one
       // line. Taking that for granted reported a write that never landed as a success, and the
@@ -273,25 +242,14 @@ object ModuleDatabase {
       // notice was cancelled for a module the database had no row for.
       changed = db.insert("modules", null, values) != -1L
     } else {
-      val values =
-          ContentValues().apply {
-            put("enabled", 1)
-            when (runtime) {
-              ModuleRuntime.HYOS -> put("runtime", HyosSelection.RUNTIME_HYOS)
-              ModuleRuntime.XPOSED -> put("runtime", HyosSelection.RUNTIME_XPOSED)
-              null -> {}
-            }
-          }
+      val values = ContentValues().apply { put("enabled", 1) }
       changed = db.update("modules", values, "module_pkg_name = ?", arrayOf(packageName)) > 0
     }
 
-    // A HyperOS module the companion disabled for some apps (crash or hung init) is re-enabled by
-    // toggling it off and on: clear its disabled/<package>/<moduleId> markers for every package.
-    // Xposed modules have no such markers. Never lets a filesystem problem fail the enable.
-    if (changed && runtime == ModuleRuntime.HYOS) {
-      runCatching {
-            HyosDisabledMarkers.clear(File(HyosDisabledMarkers.STATE_DIR), packageName)
-          }
+    // Re-enabling clears the HyperOS disabled/<package>/<moduleId> markers the companion wrote
+    // (crash or hung init). Never lets a filesystem problem fail the enable.
+    if (changed) {
+      runCatching { HyosDisabledMarkers.clear(File(HyosDisabledMarkers.STATE_DIR), packageName) }
           .onSuccess { if (it > 0) Log.i(TAG, "Cleared $it HyperOS disabled marker(s) of $packageName") }
           .onFailure { Log.w(TAG, "Cannot clear HyperOS disabled markers of $packageName", it) }
     }
@@ -322,38 +280,6 @@ object ModuleDatabase {
     }
     return changed
   }
-
-  /**
-   * The runtime [packageName] is a module for, by [classifyRuntime], or null when it is none or
-   * the package manager cannot say. Xposed markers are the ones `VectorService` already tests
-   * (`xposedminversion` meta-data, or an APK carrying `java_init.list` / `xposed_init`); the
-   * HyperOS library is looked for only when the flag is set and those are absent.
-   */
-  private fun detectRuntime(packageName: String): ModuleRuntime? =
-      runCatching {
-            val info =
-                packageManager
-                    ?.getPackageInfoCompat(
-                        packageName, MATCH_ALL_FLAGS or PackageManager.GET_META_DATA, 0)
-                    ?.applicationInfo ?: return@runCatching null
-            val xposed =
-                info.metaData?.containsKey("xposedminversion") == true ||
-                    ConfigCache.getModuleApkPath(info) != null
-            // Untyped: `android:value="true"` is a Boolean, a quoted value a String.
-            @Suppress("DEPRECATION") val flag = isHyosFlag(info.metaData?.get(HYOS_META_KEY))
-            val entries =
-                if (xposed || !flag) emptyList()
-                else
-                    (listOfNotNull(info.sourceDir) + info.splitSourceDirs.orEmpty())
-                        .filter { apk ->
-                          runCatching { ZipFile(apk).use { it.getEntry(HYOS_LIB_ENTRY) != null } }
-                              .getOrDefault(false)
-                        }
-                        .map { HYOS_LIB_ENTRY }
-            classifyRuntime(xposed, flag, entries)
-          }
-          .onFailure { Log.w(TAG, "Cannot decide the runtime of $packageName", it) }
-          .getOrNull()
 
   fun disableModule(packageName: String): Boolean {
     if (packageName == "lspd") return false

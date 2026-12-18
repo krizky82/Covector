@@ -8,7 +8,7 @@ import java.io.File
 import org.matrix.vector.daemon.utils.FakeContext
 
 private const val TAG = "VectorDatabase"
-private const val DB_VERSION = 6
+private const val DB_VERSION = 5
 
 class Database(context: Context? = FakeContext()) :
     SQLiteOpenHelper(context, FileSystem.dbPath.absolutePath, null, DB_VERSION) {
@@ -34,10 +34,7 @@ class Database(context: Context? = FakeContext()) :
             -- the table below, which this column cannot be -- one row per package is one answer
             -- for every user at once. Kept because SQLite gained DROP COLUMN in 3.35 and this
             -- supports API 27, so removing it means rebuilding the table.
-            auto_include BOOLEAN DEFAULT 0 CHECK (auto_include IN (0, 1)),
-            -- Which runtime loads the module: 0 = Xposed (ART, the default), 1 = HyperOS native
-            -- (a lib served to hyos_spawner apps by HyosSocketServer). Since v6.
-            runtime integer NOT NULL DEFAULT 0
+            auto_include BOOLEAN DEFAULT 0 CHECK (auto_include IN (0, 1))
         );
         """
             .trimIndent())
@@ -237,22 +234,5 @@ class Database(context: Context? = FakeContext()) :
           """
               .trimIndent())
     }
-    if (oldVersion < 6) {
-      // Every existing module is an Xposed one; the default gives each row 0. Checked rather than
-      // assumed: the `oldVersion < 2` branch above re-runs onCreate, whose CREATE TABLE IF NOT
-      // EXISTS leaves the old `modules` table, and so the old column set, in place.
-      if (!hasColumn(db, "modules", "runtime")) {
-        db.execSQL("ALTER TABLE modules ADD COLUMN runtime integer NOT NULL DEFAULT 0;")
-      }
-    }
   }
-
-  private fun hasColumn(db: SQLiteDatabase, table: String, column: String): Boolean =
-      db.rawQuery("PRAGMA table_info(`$table`)", null).use { cursor ->
-        val nameIndex = cursor.getColumnIndexOrThrow("name")
-        while (cursor.moveToNext()) {
-          if (cursor.getString(nameIndex) == column) return@use true
-        }
-        false
-      }
 }

@@ -681,6 +681,29 @@ static void SafeComponent_Cases() {
     assert(!SafeComponent("a/b"));
     assert(!SafeComponent("..x"));
     assert(!SafeComponent(std::string("a\0b", 3)));
+    // Native module ids are "<modulePkg>:<lib>".
+    assert(SafeComponent("com.a.b:libfoo.so"));
+    assert(SafeComponent("com.a.b:libandroidx.graphics.path.so"));
+    assert(!SafeComponent("com.a.b:../x.so"));
+}
+
+static void NativeIds_ColonAccepted_SlashRejected() {
+    int before = FdCount();
+    auto env = TestEnv(NewStateDir());
+    FakeDaemon d;
+    d.mods = {{"com.a.b:libfoo.so", "libfoo.so", ""}, {"a/b", "l2", ""}, {"a:../x", "l3", ""}};
+    d.contents = {"1", "2", "3"};
+    d.keep_write_ends = true;
+    env.connect_daemon = d.Hook();
+    auto r = RunApp(env, EncodeRequest(AppReq()));
+    d.Join();
+    assert(r.mods.size() == 1);
+    assert(r.mods[0].id == "com.a.b:libfoo.so");
+    assert(r.fds.size() == 1);
+    assert(Exists(env.state_dir + "/sentinel/com.a/com.a.b:libfoo.so"));
+    CloseAll(r.fds);
+    d.CloseWriteEnds();
+    assert(FdCount() == before);
 }
 
 struct FakeClock {
@@ -1361,6 +1384,7 @@ int main() {
     RUN(Sentinel_LiveOwnerStale_IsLeftover);
     RUN(Disabled_Module_NotSent);
     RUN(PathTraversalId_Skipped);
+    RUN(NativeIds_ColonAccepted_SlashRejected);
     RUN(SafeComponent_Cases);
     RUN(Strikes_ThreeEarlyDeaths_DisableAll);
     RUN(Strikes_Survive10s_ClearsStrikes);

@@ -1,0 +1,3 @@
+# Extra translation units (paths relative to this directory), linked with native_host_test.cpp.
+../main/cpp/hyos/native_host.cpp
+../main/cpp/hyos/zn_entry.cpp

@@ -14,42 +14,48 @@ import org.matrix.vector.daemon.system.packageManager
 
 private const val TAG = "VectorHyosModules"
 
-/** Preferences group and key (in `configs`, per module and user) holding a module's config. */
-private const val CONFIG_GROUP = "hyos"
-private const val CONFIG_KEY = "config"
+/** A native_init list larger than this is ignored. */
+private const val MAX_LIST_BYTES = 64 * 1024
 
 /** A module library larger than this is refused rather than copied into memory. */
 private const val MAX_LIB_BYTES = 64L * 1024 * 1024
 
 /**
- * The HyperOS module registry: which `runtime = 1` modules load into a given app, and their
+ * The HyperOS native_init registry: which enabled Xposed modules scoped to a given app declare
+ * native libraries (`META-INF/xposed/native_init.list`, else `assets/native_init`), and those
  * libraries as file descriptors.
  *
  * Reads the configuration directly (like [ModuleDatabase]) rather than [ConfigCache]: the cache is
- * built for ART injection, keyed by uid and rebuilt asynchronously, and it does not load HyperOS
- * modules, which carry no dex. Every decision is made by [HyosSelection]; this only gathers rows,
- * paths and configs for it.
+ * built for ART injection, keyed by uid and rebuilt asynchronously. Every decision is made by
+ * [HyosSelection]; this only gathers rows, paths and APK contents for it.
  */
 object HyosModules {
 
   /**
-   * The enabled HyperOS modules scoped to [pkg] in [userId], each with the library entry to load.
-   * A module whose APK carries no library for this device's ABIs is left out.
+   * One [HyosModule] per native_init library of each enabled module scoped to [pkg] in [userId],
+   * capped to what a reply carries. A library the APK lacks for this device's ABIs is left out.
    */
-  fun scopedFor(pkg: String, userId: Int): List<HyosModule> =
-      HyosSelection.select(scopeRows(pkg, userId), pkg, userId).mapNotNull { resolve(it, userId) }
+  fun scopedFor(pkg: String, userId: Int): List<HyosModule> {
+    val all =
+        HyosSelection.select(scopeRows(pkg, userId), pkg, userId).flatMap { resolve(it, userId) }
+    val capped = HyosSelection.cap(all)
+    if (capped.size < all.size) {
+      Log.w(TAG, "Dropping ${all.size - capped.size} HyperOS libraries for $pkg (cap ${capped.size})")
+    }
+    return capped
+  }
 
   private fun scopeRows(pkg: String, userId: Int): List<HyosScopeRow> {
     val rows = mutableListOf<HyosScopeRow>()
     ModuleDatabase.dbHelper.readableDatabase
         .rawQuery(
             """
-            SELECT m.module_pkg_name, m.apk_path, m.enabled, m.runtime, s.app_pkg_name, s.user_id
+            SELECT m.module_pkg_name, m.apk_path, m.enabled, s.app_pkg_name, s.user_id
             FROM scope s JOIN modules m ON s.mid = m.mid
-            WHERE s.app_pkg_name = ? AND s.user_id = ? AND m.enabled = 1 AND m.runtime = ?
+            WHERE s.app_pkg_name = ? AND s.user_id = ? AND m.enabled = 1
             """
                 .trimIndent(),
-            arrayOf(pkg, userId.toString(), HyosSelection.RUNTIME_HYOS.toString()))
+            arrayOf(pkg, userId.toString()))
         .use { c ->
           while (c.moveToNext()) {
             rows +=
@@ -57,9 +63,8 @@ object HyosModules {
                     modulePkg = c.getString(0),
                     apkPath = c.getString(1),
                     enabled = c.getInt(2) == 1,
-                    runtime = c.getInt(3),
-                    appPkg = c.getString(4),
-                    userId = c.getInt(5))
+                    appPkg = c.getString(3),
+                    userId = c.getInt(4))
           }
         }
     return rows
@@ -69,7 +74,25 @@ object HyosModules {
   private val abis: List<String>
     get() = Build.SUPPORTED_64_BIT_ABIS.toList().ifEmpty { Build.SUPPORTED_32_BIT_ABIS.toList() }
 
-  private fun resolve(row: HyosScopeRow, userId: Int): HyosModule? {
+  private val LIST_ENTRIES = listOf("META-INF/xposed/native_init.list", "assets/native_init")
+
+  /** The text of [name] in [zip], or null when absent, a directory, or over [MAX_LIST_BYTES]. */
+  private fun readList(zip: ZipFile, name: String): String? {
+    val entry = zip.getEntry(name)?.takeIf { !it.isDirectory } ?: return null
+    return zip.getInputStream(entry).use { input ->
+      val out = java.io.ByteArrayOutputStream()
+      val buf = ByteArray(4096)
+      while (true) {
+        val n = input.read(buf)
+        if (n < 0) break
+        if (out.size() + n > MAX_LIST_BYTES) return null
+        out.write(buf, 0, n)
+      }
+      out.toString(Charsets.UTF_8.name())
+    }
+  }
+
+  private fun resolve(row: HyosScopeRow, userId: Int): List<HyosModule> {
     // The path in the row is what was last recorded and may be stale after an update, so the
     // package manager's current answer goes first and the row is the fallback.
     val info =
@@ -82,34 +105,32 @@ object HyosModules {
     val candidates =
         HyosSelection.apkCandidates(
             listOf(info?.sourceDir) + info?.splitSourceDirs.orEmpty(), row.apkPath)
-    if (candidates.isEmpty()) {
-      Log.w(TAG, "No APK found for ${row.modulePkg}; skipping")
-      return null
-    }
 
     for (apk in candidates) {
-      val entry =
+      val mods =
           runCatching {
                 ZipFile(File(apk)).use { zip ->
-                  HyosSelection.libEntryFor(abis) { zip.getEntry(it)?.isDirectory == false }
+                  val modern = readList(zip, LIST_ENTRIES[0])
+                  val legacy = readList(zip, LIST_ENTRIES[1])
+                  val libs = HyosSelection.nativeLibs(modern, legacy)
+                  libs.mapNotNull { lib ->
+                    val entry =
+                        HyosSelection.libEntryFor(abis, lib) { zip.getEntry(it)?.isDirectory == false }
+                    if (entry == null) {
+                      Log.w(TAG, "${row.modulePkg} lists $lib but has none for $abis")
+                      null
+                    } else {
+                      HyosModule("${row.modulePkg}:$lib", row.modulePkg, apk, entry, lib, "")
+                    }
+                  }
                 }
               }
               .onFailure { Log.w(TAG, "Cannot read $apk of ${row.modulePkg}", it) }
-              .getOrNull() ?: continue
-      return HyosModule(row.modulePkg, apk, entry, configFor(row.modulePkg, userId))
+              .getOrNull()
+      if (!mods.isNullOrEmpty()) return mods
     }
-    Log.w(TAG, "${row.modulePkg} has no ${HyosSelection.LIB_NAME} for $abis")
-    return null
+    return emptyList()
   }
-
-  private fun configFor(modulePkg: String, userId: Int): String =
-      runCatching {
-            HyosSelection.clampConfig(
-                PreferenceStore.getModulePrefs(modulePkg, userId, CONFIG_GROUP)[CONFIG_KEY]
-                    as? String)
-          }
-          .onFailure { Log.w(TAG, "Cannot read the config of $modulePkg", it) }
-          .getOrDefault("")
 
   /**
    * Copies [module]'s library out of its APK into an anonymous memfd and returns it (O_CLOEXEC,

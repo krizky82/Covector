@@ -8,9 +8,9 @@ import java.nio.file.LinkOption
 
 /**
  * The companion in libzygisk.so disables a HyperOS module for one app by writing
- * `<stateDir>/disabled/<package>/<moduleId>` (after a crash or a hung init; see companion.cpp).
+ * `<stateDir>/disabled/<package>/<moduleId>` where moduleId is `<modulePackage>:<libName>` (after a crash or a hung init; see companion.cpp).
  * Re-enabling the module in the manager (toggle off, then on) goes through
- * `ModuleDatabase.enableModule`, which calls [clear] so the module loads into every app again.
+ * `ModuleDatabase.enableModule`, which calls [clear] with the module PACKAGE so the module loads into every app again.
  */
 object HyosDisabledMarkers {
   /** The companion's state directory (sentinel/, disabled/, strikes/); see companion.h. */
@@ -21,8 +21,9 @@ object HyosDisabledMarkers {
       id.isNotEmpty() && id != "." && !id.contains('/') && !id.contains("..") && !id.contains('\u0000')
 
   /**
-   * Deletes `disabled/<every package>/<moduleId>` under [stateDir]. Returns how many markers were
-   * removed. A missing directory is not an error; an unsafe [moduleId] removes nothing. Package
+   * Deletes, for every app package under `disabled/`, the markers of module package [moduleId]:
+   * the exact name `<moduleId>` and any `<moduleId>:<lib>` (no other prefix, so `com.a` never
+   * clears `com.ab:lib.so`). Returns how many markers were removed. A missing directory is not an error; an unsafe [moduleId] removes nothing. Package
    * directories that are symlinks are skipped, and only the marker itself is deleted (never what a
    * symlinked marker points to).
    */
@@ -35,8 +36,10 @@ object HyosDisabledMarkers {
     for (pkg in pkgs) {
       val pkgPath = pkg.toPath()
       if (!Files.isDirectory(pkgPath, LinkOption.NOFOLLOW_LINKS)) continue
-      if (runCatching { Files.deleteIfExists(pkgPath.resolve(moduleId)) }.getOrDefault(false)) {
-        removed++
+      val markers = pkg.listFiles() ?: continue
+      for (m in markers) {
+        if (m.name != moduleId && !m.name.startsWith("$moduleId:")) continue
+        if (runCatching { Files.deleteIfExists(m.toPath()) }.getOrDefault(false)) removed++
       }
     }
     return removed

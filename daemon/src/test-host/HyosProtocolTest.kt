@@ -116,7 +116,7 @@ fun main() {
   }
 
   test("reply round trip") {
-    val mods = listOf(ModuleEntry("com.mod.a", "libvxh_module.so", "cfg"), ModuleEntry("m2", "libvxh_module.so", ""))
+    val mods = listOf(ModuleEntry("com.mod.a", "libmodule.so", "cfg"), ModuleEntry("m2", "libmodule.so", ""))
     val enc = HyosProtocol.encodeReply(mods)
     check(enc.isNotEmpty())
     check(HyosProtocol.decodeReply(enc) == mods)

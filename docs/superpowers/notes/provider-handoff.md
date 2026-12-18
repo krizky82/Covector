@@ -1,5 +1,12 @@
 # Hand-off: Vector HyperOS runtime work vs. the Zygisk / ZN provider
 
+> **Update 2026-12-18:** the vxh SDK (`vxh_api`, `vxh_module_init`, `libvxh_module.so`, `vector.hyos.module`,
+> `modules.runtime`) described below was replaced by the libxposed `native_init` contract. HyperOS-scoped
+> ordinary Xposed modules ship `META-INF/xposed/native_init.list` (or `assets/native_init`) libs; the loader
+> calls `native_init(const NativeAPIEntries*{version=2,hookFunc,unhookFunc})` and delivers the returned
+> `NativeOnModuleLoaded` callback for already-loaded libs (replay) and later dlopens. See
+> docs/superpowers/plans/2026-12-18-native-init-hyos-runtime.md. Sections that mention the old SDK are historical.
+
 Written 2026-12-17 for whoever assesses the provider side (ReZygisk + ZNNext, ~/zygisk-merge) in another
 project. Source of this note: the Vector feature branch `feat/zn-api-hyos-runtime`
 (repo clone ~/work/vector-src; design in docs/superpowers/specs/2026-12-17-dual-runtime-framework-design.md).
@@ -32,7 +39,7 @@ a device test must settle. "Verified" items were observed on the device or read 
 5. `zn_modules.txt` grammar used by Vector (matches inject_zn.c parser): `path=/system_ext/bin/hyos_spawner
    companion zygisk/arm64-v8a.so` (the last token is the library; `companion` is a flag).
 6. Per earlier session notes (not re-read now): the C tree's symbolLookup does not populate the `size`
-   out-parameter. Vector's SDK treats size 0 as "unknown" and proceeds with a warning, so the
+   out-parameter. Vector's native host treats size 0 as "unknown" and proceeds with a warning, so the
    "linker function too small to inline hook" guard is effectively OFF on this provider.
 
 ## Unverified assumptions Vector makes about the provider (settle on a device, in this order)
@@ -63,6 +70,13 @@ a device test must settle. "Verified" items were observed on the device or read 
 9. The daemon (Kotlin, root) later calls seteuid(1000); confirm the listener thread keeps root and the
    hyos dir ends up root 0700.
 
+10. (native_init rework) bionic with `ANDROID_DLEXT_USE_LIBRARY_FD` may report the fd-loaded module lib under a
+    `/memfd:...` name instead of `/vxh/<pkg>/<lib>`: verify the names callbacks receive.
+11. `HostInstallLoaderHooks` through the ZN symbol resolver on linker64: check the size/null-orig guards.
+12. Replaying already-loaded libs to the callback is an extension beyond Vector's Java-process semantics.
+13. HyperLight's native source is not public; compatibility is verified only on-device.
+14. Do not scope `com.miui.home` before the weather2 milestone passes (docs/superpowers/notes/milestone1.md).
+
 ## Things in the provider worth assessing regardless of Vector
 - Source/binary drift (Verified 1): the tree under review does not describe the installed behavior.
 - `connectCompanion`, `forEachSymbols` stubs in the C tree's zn_loader.c ("not implemented in this phase").
@@ -72,6 +86,12 @@ a device test must settle. "Verified" items were observed on the device or read 
   installed Rust-daemon build.
 
 ## Where the Vector side lives (for cross-reading)
-- zygisk/src/main/cpp/hyos/{zn_entry,protocol,companion,loader,sdk_impl}.cpp, zygisk/sdk/vector_hyos_sdk.h
+- zygisk/src/main/cpp/hyos/{zn_entry,protocol,companion,loader,native_host}.cpp, native_abi.h
 - daemon/.../env/HyosSocketServer.kt, data/{HyosModules,HyosSelection,HyosDisabledMarkers,ModuleDatabase}.kt
 - Device-test checklist: docs/superpowers/notes/milestone1.md
+
+## Known module limitations
+- Module-bundled dependency libs (e.g. `libc++_shared.so` in the APK) are not loadable: the module lib is
+  loaded by fd without an APK lib search path, so `dlopen` fails cleanly and kDone is still sent.
+- Replay of already-loaded libs (`dlopen(path, RTLD_NOLOAD)`) is limited by linker namespace and leaves
+  unreleased refs. Only `.so`-suffixed names are accepted from native_init.list (Vector matches any suffix).

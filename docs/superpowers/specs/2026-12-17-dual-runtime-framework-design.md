@@ -1,5 +1,10 @@
 # Vector dual-runtime framework: Xposed + HyperOS native runtime
 
+> **Superseded by the 2026-12-18 native_init rework** (docs/superpowers/plans/2026-12-18-native-init-hyos-runtime.md)
+> for the vxh parts: the `vxh_api`/`vxh_module_init` SDK, `libvxh_module.so`, the `vector.hyos.module` flag and
+> the `modules.runtime` column no longer exist. HyperOS modules are now ordinary Xposed modules declaring
+> `native_init` libs. The text below is kept unchanged as history.
+
 Status: draft for builder check. Supersedes the archived short design in `docs/superpowers/archive/`
 (its Xposed-into-HyperOS idea was disproved, see Findings).
 

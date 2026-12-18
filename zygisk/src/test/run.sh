@@ -16,7 +16,8 @@ echo 'int main(){}' > "$out/probe.cpp"
 fail=0; n=0
 for src in "$here"/*_test.cpp; do
     [ -e "$src" ] || continue
-    name="$(basename "$src" .cpp)"; n=$((n+1))
+    name="$(basename "$src" .cpp)"
+    n=$((n+1))
     extra=()
     if [ -f "$here/$name.srcs" ]; then
         extra+=(-DVECTOR_HOST_TEST=1)

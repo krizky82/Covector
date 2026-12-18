@@ -13,7 +13,6 @@
 #include <time.h>
 #include <unistd.h>
 
-#include <array>
 #include <cerrno>
 #include <cstdarg>
 #include <cstdio>
@@ -21,10 +20,10 @@
 #include <utility>
 #include <vector>
 
-#include "../../../../sdk/vector_hyos_sdk.h"
 #include "match.h"
 #include "protocol.h"
-#include "sdk_impl.h"
+#include "native_abi.h"
+#include "native_host.h"
 #include "zn_entry.h"
 
 #if defined(__ANDROID__) && !defined(VECTOR_HOST_TEST)
@@ -184,26 +183,6 @@ bool RecvReply(int fd, int64_t deadline, std::vector<ModuleEntry>* mods, FdSet* 
     return DecodeReply(f.data(), f.size(), mods);
 }
 
-// Per-module vxh_api storage, alive for the process lifetime. get_config takes no argument, so
-// each slot gets its own get_config function.
-struct Slot {
-    std::string config;
-    std::string package;
-    vxh_api api{};
-};
-Slot g_slots[kMaxModules];
-size_t g_used = 0;
-
-template <size_t I>
-const char* GetConfig() {
-    return g_slots[I].config.c_str();
-}
-template <size_t... I>
-constexpr auto MakeGetConfigs(std::index_sequence<I...>) {
-    return std::array<const char* (*)(), sizeof...(I)>{&GetConfig<I>...};
-}
-constexpr auto kGetConfig = MakeGetConfigs(std::make_index_sequence<kMaxModules>{});
-
 // Copies the whole regular file behind `src` (from offset 0, at most env.max_copy_bytes) into a new
 // app-side memfd. Returns the memfd or -1 (nothing left open).
 int CopyToAppMemfd(int src, const ModuleEntry& m, const LoaderEnv& env) {
@@ -256,8 +235,19 @@ int CopyToAppMemfd(int src, const ModuleEntry& m, const LoaderEnv& env) {
     return -1;
 }
 
-void LoadOne(const ModuleEntry& m, int fd, const char* package, const LoaderEnv& env) {
-    std::string name = SyntheticLibName(m.id, m.lib_name);
+// Loads one module lib and runs its native_init. Never sends kDone (the caller always does).
+void LoadOne(const ModuleEntry& m, int fd, const LoaderEnv& env) {
+    std::string pkg = ModulePkgFromId(m.id);
+    const std::string& ln = m.lib_name;
+    bool bad_lib = ln.empty() || ln.find('/') != std::string::npos ||
+                   ln.find('\\') != std::string::npos || ln.find("..") != std::string::npos ||
+                   ln.size() < 3 || ln.compare(ln.size() - 3, 3, ".so") != 0;
+    if (pkg.empty() || bad_lib) {
+        Logf(kLogError, "dlopen failed for module %s: malformed id or lib name", m.id.c_str());
+        close(fd);
+        return;
+    }
+    std::string name = LinkerNameFor(m.id, m.lib_name);
     auto dlopen_fd = env.dlopen_fd ? env.dlopen_fd : DefaultDlopenFd;
     auto dlsym_fn = env.dlsym ? env.dlsym : DefaultDlsym;
     void* h = dlopen_fd ? dlopen_fd(name.c_str(), fd) : nullptr;
@@ -278,34 +268,26 @@ void LoadOne(const ModuleEntry& m, int fd, const char* package, const LoaderEnv&
         Logf(kLogError, "dlopen failed for module %s", m.id.c_str());
         return;
     }
-    void* sym = dlsym_fn ? dlsym_fn(h, "vxh_module_init") : nullptr;
+    void* sym = dlsym_fn ? dlsym_fn(h, "native_init") : nullptr;
     if (!sym) {
-        Logf(kLogError, "module %s does not export vxh_module_init", m.id.c_str());
+        Logf(kLogError, "module %s does not export native_init", m.id.c_str());
         return;
     }
-    if (g_used >= kMaxModules) {
-        Logf(kLogError, "module %s skipped: no API slot left", m.id.c_str());
-        return;
-    }
-    size_t idx = g_used++;
-    Slot& s = g_slots[idx];
-    s.config = m.config;
-    s.package = package;
-    s.api = vxh_api{VXH_API_VERSION, &SdkHookSymbol, &SdkHookOffset, &SdkOnLibLoaded, &SdkLog,
-                    kGetConfig[idx], s.package.c_str()};
-    auto init = reinterpret_cast<int (*)(const vxh_api*)>(sym);
-    int rc;
+    NativeOnModuleLoaded cb = nullptr;
     try {
-        rc = init(&s.api);
+        cb = reinterpret_cast<NativeInit>(sym)(HostEntries());
     } catch (...) {
-        rc = -1;
-        Logf(kLogError, "module %s init threw", m.id.c_str());
+        Logf(kLogError, "module %s native_init threw", m.id.c_str());
+        return;
     }
-    if (rc != 0) {
-        Logf(kLogWarn, "module %s init returned %d", m.id.c_str(), rc);
-    } else {
-        Logf(kLogInfo, "module %s loaded", m.id.c_str());
+    if (!cb) {
+        Logf(kLogInfo, "module %s: native_init returned no callback", m.id.c_str());
+        return;
     }
+    // The module's own lib is delivered first (its memfd name cannot be replayed by path), then the
+    // libs loaded so far, including earlier modules' libs, are replayed.
+    HostAddCallback(cb, name.c_str(), h);
+    Logf(kLogInfo, "module %s loaded", m.id.c_str());
 }
 
 void SendDone(int conn, const std::string& id, int timeout_ms) {
@@ -352,32 +334,30 @@ void RunLoaderImpl(const ZnHyosAppSpecializeArgs* args, const ZygiskNextAPI* api
     }
     if (fds.n != mods.size()) {
         Logf(kLogError, "reply has %zu modules but %zu fds; loading none", mods.size(), fds.n);
+        // Still acknowledge every id so the companion does not treat them as crashed.
+        for (const auto& m : mods) SendDone(conn.fd, m.id, env.done_timeout_ms);
         return;
     }
     if (mods.empty()) return;
-    SdkEnv sdk;
-    sdk.api = api;
-    SdkSetEnv(sdk);
+    HostEnv host = env.host_env ? *env.host_env : HostEnv{};
+    host.api = api;
+    HostSetEnv(host);
+    HostInstallLoaderHooks();
     for (size_t i = 0; i < mods.size(); ++i) {
-        LoadOne(mods[i], fds.Take(i), package, env);
+        LoadOne(mods[i], fds.Take(i), env);
         SendDone(conn.fd, mods[i].id, env.done_timeout_ms);
     }
 }
 
-char SafeChar(char c) {
-    bool ok = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') ||
-              c == '.' || c == '_' || c == '-';
-    return ok ? c : '_';
-}
-
 }  // namespace
 
-std::string SyntheticLibName(const std::string& id, const std::string& lib_name) {
-    std::string out = "vxh_";
-    for (char c : id) out += SafeChar(c);
-    out += '_';
-    for (char c : lib_name.empty() ? std::string("libvxh_module.so") : lib_name) out += SafeChar(c);
-    return out;
+std::string ModulePkgFromId(const std::string& id) {
+    size_t p = id.rfind(':');
+    return p == std::string::npos ? std::string() : id.substr(0, p);
+}
+
+std::string LinkerNameFor(const std::string& id, const std::string& lib_name) {
+    return "/vxh/" + ModulePkgFromId(id) + "/" + lib_name;
 }
 
 void RunLoader(const ZnHyosAppSpecializeArgs* args, const ZygiskNextAPI* api, void* self_handle,
@@ -392,7 +372,6 @@ void RunLoader(const ZnHyosAppSpecializeArgs* args, const ZygiskNextAPI* api, vo
 void SetLoaderEnvForTest(const LoaderEnv* env) { g_env_override = env; }
 
 void ResetLoaderForTest() {
-    g_used = 0;
     g_env_override = nullptr;
 }
 

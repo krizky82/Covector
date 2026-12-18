@@ -14,3 +14,6 @@ Blocker: no Android SDK/NDK/CMake for an aarch64-linux host on this device (none
 
 ## Host tests (work on-device)
 `bash zygisk/src/test/run.sh` builds each `zygisk/src/test/*_test.cpp` with Termux clang++ 21 (-std=c++23) and runs them. Exit code = number of failures.
+
+## Sample module
+`bash samples/hyos-native-init-logger/build.sh` syntax-checks and builds a host `.so` with Termux clang (stub `<android/log.h>`); set `CLANG=<ndk>/aarch64-linux-android34-clang` for the arm64 library. Host suites: `bash zygisk/src/test/run.sh`, `bash daemon/src/test-host/run.sh`.

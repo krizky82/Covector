@@ -37,12 +37,6 @@ data class ModuleManifest(
     val staticScope: Boolean = false,
     /** The module's own description, which the two generations store in different places. */
     val description: String = "",
-    /**
-     * Which runtime loads it. [ModuleRuntime.HYOS] only for a package that is no Xposed module of
-     * either generation but sets `vector.hyos.module` and ships `lib/arm64-v8a/libvxh_module.so`
-     * (see [classifyRuntime]); such a module has no Xposed API version, scope file or legacy flag.
-     */
-    val runtime: ModuleRuntime = ModuleRuntime.XPOSED,
 ) {
     /**
      * Either number counts as declaring one.
@@ -161,7 +155,7 @@ object ModuleDetection {
             if (modern != null) return modern
         }
 
-        if (!legacy) return inspectHyos(info, packageManager, apks)
+        if (!legacy) return ModuleManifest(isModule = false)
 
         return ModuleManifest(
             isModule = true,
@@ -170,50 +164,6 @@ object ModuleDetection {
             scope = legacyScope(info, packageManager),
             staticScope = false,
             description = legacyDescription(info, packageManager),
-        )
-    }
-
-    /**
-     * A package with no Xposed markers of either generation: a HyperOS module when it sets
-     * `vector.hyos.module` and ships the arm64 library, otherwise not a module.
-     *
-     * Only reached after both Xposed tests failed, which is the tie-break [classifyRuntime]
-     * documents: Xposed markers win. The APKs are opened only for a package that sets the flag.
-     */
-    private fun inspectHyos(
-        info: ApplicationInfo,
-        packageManager: PackageManager,
-        apks: List<String>,
-    ): ModuleManifest {
-        // Untyped for the same reason as [legacyDescription]: `android:value="true"` is a Boolean,
-        // a quoted value a String, and [isHyosFlag] takes either.
-        @Suppress("DEPRECATION") val flag = isHyosFlag(info.metaData?.get(HYOS_META_KEY))
-        if (!flag) return ModuleManifest(isModule = false)
-
-        val entries =
-            apks.filter { apk ->
-                    runCatching { ZipFile(apk).use { it.getEntry(HYOS_LIB_ENTRY) != null } }
-                        .onFailure { e ->
-                            Log.w(
-                                TAG,
-                                "modules: reading ${info.packageName} " +
-                                    "${apk.substringAfterLast('/')} failed",
-                                e,
-                            )
-                        }
-                        .getOrDefault(false)
-                }
-                .map { HYOS_LIB_ENTRY }
-        if (classifyRuntime(xposedMarkers = false, hyosFlag = true, apkEntries = entries) !=
-            ModuleRuntime.HYOS) {
-            Log.w(TAG, "modules: ${info.packageName} sets $HYOS_META_KEY but has no $HYOS_LIB_ENTRY")
-            return ModuleManifest(isModule = false)
-        }
-        return ModuleManifest(
-            isModule = true,
-            isLegacy = false,
-            description = info.loadDescription(packageManager)?.toString()?.trim().orEmpty(),
-            runtime = ModuleRuntime.HYOS,
         )
     }
 

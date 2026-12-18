@@ -8,7 +8,7 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 add_subdirectory(${VECTOR_ROOT}/native native)
 
 add_library(${PROJECT_NAME} SHARED module.cpp ipc_bridge.cpp hyos/zn_entry.cpp hyos/protocol.cpp
-        hyos/companion.cpp hyos/loader.cpp hyos/sdk_impl.cpp)
+        hyos/companion.cpp hyos/loader.cpp hyos/native_host.cpp)
 target_include_directories(${PROJECT_NAME} PUBLIC include)
 
 target_link_libraries(${PROJECT_NAME} native log)

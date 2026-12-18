@@ -239,11 +239,6 @@ object ConfigCache {
 
         val appInfo = pkgInfo.applicationInfo
 
-        // A HyperOS module is not an Xposed module: it has no dex to load and is served by
-        // HyosModules instead. Skipped only here, after the uninstall cleanup above has had its
-        // say, so it is neither loaded nor reported as MODULE_LOAD_NO_APK.
-        if (row.runtime == HyosSelection.RUNTIME_HYOS) return@forEach
-
         if (oldModule != null &&
             appInfo?.sourceDir != null &&
             apkPath != null &&

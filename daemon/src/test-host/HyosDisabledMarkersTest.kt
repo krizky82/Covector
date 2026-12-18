@@ -50,6 +50,22 @@ fun main() {
     }
   }
 
+  test("ClearDisabledMarkers_ClearsColonSuffixedIds_NotOtherPrefixes") {
+    val state = tempStateDir()
+    try {
+      val a = marker(state, "com.miui.home", "com.a:libx.so")
+      val b = marker(state, "com.miui.home", "com.a:liby.so")
+      val c = marker(state, "com.miui.weather2", "com.a")
+      val neighbour = marker(state, "com.miui.home", "com.ab:lib.so")
+      val dotted = marker(state, "com.miui.home", "com.a.b:lib.so")
+      check(HyosDisabledMarkers.clear(state, "com.a") == 3)
+      check(!a.exists() && !b.exists() && !c.exists())
+      check(neighbour.exists() && dotted.exists())
+    } finally {
+      state.deleteRecursively()
+    }
+  }
+
   test("ClearDisabledMarkers_MissingDir_NoError") {
     val state = tempStateDir()
     try {
