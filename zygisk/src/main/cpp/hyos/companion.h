@@ -3,6 +3,7 @@
 // Host-testable: all OS-facing behaviour that tests need to control goes through CompanionEnv.
 #include <sys/types.h>
 
+#include <atomic>
 #include <cstdint>
 #include <functional>
 #include <string>
@@ -34,6 +35,8 @@ struct CompanionEnv {
     std::string state_dir = kDefaultStateDir;
     // Wall-clock milliseconds (used for sentinel age and the early-death window).
     std::function<int64_t()> now_ms;
+    // Monotonic milliseconds for durations (watch window). Empty: steady_clock.
+    std::function<int64_t()> mono_ms;
     // True while the process exists and is not a zombie.
     std::function<bool(pid_t)> pid_alive;
     // Sleep used by the crash watcher.
@@ -55,6 +58,7 @@ struct CompanionEnv {
     int app_read_timeout_ms = kCompanionAppReadMs;  // reading the app's Request
     int daemon_timeout_ms = kCompanionDaemonBudgetMs;  // ONE deadline: connect + send + full reply
     int app_send_timeout_ms = kCompanionAppSendMs;  // sending the reply to the app
+    int ack_wait_ms = 3000;           // waiting for the app's kAck after a non-empty reply
     int done_wait_ms = 10000;         // waiting for kDone frames (then: hung-init recovery)
     int watch_window_ms = 10000;      // early-death window
     int watch_step_ms = 1000;         // watcher poll interval
@@ -81,9 +85,12 @@ void HandleConnection(int app_fd, const CompanionEnv& env);
 bool HandleConnectionAsync(int app_fd, const CompanionEnv& env);
 
 // Early-death watcher body (normally run on a detached thread). Exposed for tests.
-// reply_sent_ms is env.now_ms() at the time the reply was sent.
+// reply_sent_mono_ms is the monotonic time (env.mono_ms / steady_clock) the reply was sent.
+// `recovered` (may be null) is set by the hung-init recovery of the same connection before it
+// SIGKILLs the app; a death seen after that is not a strike.
 void WatchProcess(const CompanionEnv& env, pid_t pid, const std::string& package,
-                  const std::vector<std::string>& sent_ids, int64_t reply_sent_ms);
+                  const std::vector<std::string>& sent_ids, int64_t reply_sent_mono_ms,
+                  const std::atomic<bool>* recovered = nullptr);
 
 // Test hooks: current in-flight connection counts (global / for one peer uid).
 int InflightForTest();
@@ -91,7 +98,15 @@ int InflightForUidForTest(uid_t uid);
 
 // Max concurrent crash watchers; beyond this, watching is skipped.
 inline constexpr int kMaxWatchers = 16;
-// Strikes that trigger disabling all modules sent in the connection.
+// Strikes that trigger disabling the first unfinished module of the connection. Deaths with no
+// unfinished module are not strikes (and reset the count): nothing is ever disabled wholesale.
+//
+// Known small windows (accepted, not handled):
+//   * Late ack: an app whose kAck arrives after ack_wait_ms finds the companion gone (sentinels
+//     already removed, no watcher); its modules still load, unprotected for that one start.
+//   * Drain ordering: the watcher may see the process dead before WaitForDone has read the last
+//     kDone(s) already in the socket; a module that actually finished can then still look
+//     unfinished to the strike check (it only matters on the kStrikeLimit-th consecutive death).
 inline constexpr int kStrikeLimit = 3;
 
 // True when `s` is safe as a single path component (non-empty, no '/', no "..", not ".", no NUL).

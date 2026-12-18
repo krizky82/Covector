@@ -3,7 +3,8 @@
 //
 // OnAppSpecialized (strong definition, overrides the weak default in zn_entry.cpp):
 //   target uid check -> connectCompanion -> Request -> Reply + one lib fd per entry (SCM_RIGHTS,
-//   bounded by recv_timeout_ms) -> HostInstallLoaderHooks() once -> for each entry in order:
+//   bounded by recv_timeout_ms) -> (non-empty Reply only) one kAck frame -> HostInstallLoaderHooks()
+//   once -> for each entry in order:
 //   android_dlopen_ext(fd, "/vxh/<modulePkg>/<lib_name>"), dlsym native_init, call it with
 //   HostEntries(), register a non-null returned callback via HostAddCallback (which delivers the module's own
 //   (/vxh/<pkg>/<lib>, handle) first, then replays the libraries already loaded, including earlier
@@ -11,6 +12,8 @@
 //   -> close the connection.
 // kDone is sent exactly once per entry after native_init RETURNS (whatever it returned) and also
 // when dlopen/dlsym failed: only a crash/hang during load or init leaves the companion's sentinel.
+// kAck is sent exactly once, after the Reply was decoded and its fds matched, before the first
+// module is loaded; never for an empty Reply. If it cannot be sent, no module is loaded.
 //
 // fd fallback: the lib fd is a memfd created by the daemon in ITS SELinux domain, which the app
 // domain may be unable to map executable. If android_dlopen_ext(fd) fails, the loader copies the
@@ -41,6 +44,7 @@ struct LoaderEnv {
     int (*memfd_create_fn)(const char* name, unsigned flags) = nullptr;  // default: memfd_create
     ssize_t (*read_fn)(int fd, void* buf, size_t n) = nullptr;           // default: read
     ssize_t (*write_fn)(int fd, const void* buf, size_t n) = nullptr;    // default: write
+    ssize_t (*send_fn)(int fd, const void* buf, size_t n, int flags) = nullptr;  // default: send
     size_t max_copy_bytes = kMaxLibCopyBytes;  // fallback copy cap
     int recv_timeout_ms = kLoaderRecvTimeoutMs;  // send Request + receive whole Reply and fds
     int done_timeout_ms = 1000;  // per kDone frame send

@@ -60,7 +60,14 @@ static bool g_fail_copies = false;       // dlopen of app-side memfd copies fail
 static std::set<ino_t> g_copy_inos;      // inodes created by FakeMemfd
 static std::vector<int> g_copy_fds;
 static int g_handles[kMaxModules];
+static int g_peer = -1;  // companion side
+// Bytes the loader had written to the companion socket when the first dlopen happened (-1: none).
+static ssize_t g_peer_bytes_at_first_dlopen = -1;
 static void* FakeDlopen(const char* name, int fd) {
+    if (g_dlopen_calls.empty() && g_peer >= 0) {
+        static uint8_t peek[4096];
+        g_peer_bytes_at_first_dlopen = recv(g_peer, peek, sizeof(peek), MSG_PEEK | MSG_DONTWAIT);
+    }
     struct stat st{};
     assert(fstat(fd, &st) == 0);
     size_t i = g_dlopen_calls.size();
@@ -159,9 +166,8 @@ static LoaderEnv MakeEnv() {
     return e;
 }
 
-static int g_peer = -1;  // companion side
-
 static void Reset() {
+    g_peer_bytes_at_first_dlopen = -1;
     g_logs.clear();
     SetLogHook(&CaptureLog);
     g_uid = 10123;
@@ -284,6 +290,11 @@ static void ExpectRequest(uint32_t uid, const char* pkg, const char* proc) {
     assert(r.package == pkg);
     assert(r.process == proc);
 }
+static void ExpectAck() {
+    std::vector<uint8_t> f;
+    assert(ReadFrame(g_peer, &f));
+    assert(DecodeAck(f.data(), f.size()));
+}
 static std::vector<std::string> ReadDones() {
     std::vector<std::string> ids;
     std::vector<uint8_t> f;
@@ -380,6 +391,7 @@ static void MalformedEntries_NotLoaded_DoneStillSent() {
                      {a.w, b.w, c.w, d.w, e.w});
     Run(api, MakeEnv());
     ExpectRequest(10123, "com.miui.weather2", "com.miui.weather2:remote");
+    ExpectAck();
     assert(g_dlopen_calls.size() == 1 && g_dlopen_calls[0].name == "/vxh/p/ok.so");
     assert(a.AllWritersClosed() && b.AllWritersClosed() && c.AllWritersClosed());
     assert(d.AllWritersClosed() && e.AllWritersClosed());
@@ -399,6 +411,7 @@ static void NativeInit_CallbackRegisteredAndReplayed() {
                      {a.w, b.w});
     Run(api, MakeEnv());
     ExpectRequest(10123, "com.miui.weather2", "com.miui.weather2:remote");
+    ExpectAck();
     assert(g_dlopen_calls.size() == 2);
     assert(g_dlopen_calls[0].name == "/vxh/com.a.b/libfoo.so");
     assert(g_dlopen_calls[0].ino == a.ino);
@@ -432,6 +445,7 @@ static void NativeInitMissing_DoneStillSent_NoCallback() {
                      {a.w, b.w});
     Run(api, MakeEnv());
     ExpectRequest(10123, "com.miui.weather2", "com.miui.weather2:remote");
+    ExpectAck();
     assert(g_init_calls.size() == 1 && g_init_calls[0].handle_index == 1);
     assert(LogContains("module p:l.so does not export native_init"));
     for (const auto& c : g_cb_calls) assert(c.cb == 1);
@@ -448,6 +462,7 @@ static void NativeInitReturnsNull_DoneStillSent_NoCallback() {
                      {a.w, b.w});
     Run(api, MakeEnv());
     ExpectRequest(10123, "com.miui.weather2", "com.miui.weather2:remote");
+    ExpectAck();
     assert(g_init_calls.size() == 2);
     assert(!g_cb_calls.empty());
     for (const auto& c : g_cb_calls) assert(c.cb == 1);
@@ -464,6 +479,7 @@ static void SameLibNameTwoModules_DistinctLinkerNames() {
                      {a.w, b.w});
     Run(api, MakeEnv());
     ExpectRequest(10123, "com.miui.weather2", "com.miui.weather2:remote");
+    ExpectAck();
     assert(g_dlopen_calls.size() == 2);
     assert(g_dlopen_calls[0].name == "/vxh/a/libX.so");
     assert(g_dlopen_calls[1].name == "/vxh/b/libX.so");
@@ -489,6 +505,7 @@ static void DlopenFails_DoneStillSent_NextModuleStillLoads() {
                      {a.w, b.w});
     Run(api, MakeEnv());
     ExpectRequest(10123, "com.miui.weather2", "com.miui.weather2:remote");
+    ExpectAck();
     // a: first try + app-side copy retry (pipe is not a regular file: no copy), then b.
     assert(g_dlopen_calls.size() == 2);
     assert(g_init_calls.size() == 1);
@@ -508,6 +525,7 @@ static void DoneFramesSentExactlyOnePerModule() {
                      {l0.w, l1.w, l2.w});
     Run(api, MakeEnv());
     ExpectRequest(10123, "com.miui.weather2", "com.miui.weather2:remote");
+    ExpectAck();
     std::vector<std::string> ids;
     std::vector<uint8_t> f;
     for (int i = 0; i < 3; ++i) {
@@ -527,6 +545,7 @@ static void ConnectionClosedAfterLastDone() {
     SendFrameWithFds(g_peer, EncodeReply({{"a:l.so", "l.so", ""}}), {a.w});
     Run(api, MakeEnv());
     ExpectRequest(10123, "com.miui.weather2", "com.miui.weather2:remote");
+    ExpectAck();
     std::vector<uint8_t> f;
     assert(ReadFrame(g_peer, &f));
     std::string id;
@@ -587,6 +606,7 @@ static void StrongOnAppSpecializedOverridesWeak() {
     assert(g_connect_handle == &handle);
     assert(g_init_calls.size() == 1 && g_init_calls[0].handle_index == 0);
     ExpectRequest(10123, "com.miui.weather2", "com.miui.weather2:remote");
+    ExpectAck();
     assert((ReadDones() == std::vector<std::string>{"a:l.so"}));
     ResetForTest();
     assert(Api() == nullptr);
@@ -616,6 +636,7 @@ static void DlopenFailsFirst_CopyAndRetrySucceeds() {
     SendFrameWithFds(g_peer, EncodeReply({{"a:libmodule.so", "libmodule.so", ""}}), {a.fd});
     Run(api, MakeEnv());
     ExpectRequest(10123, "com.miui.weather2", "com.miui.weather2:remote");
+    ExpectAck();
     assert(g_dlopen_calls.size() == 2);
     assert(g_dlopen_calls[0].ino == a.ino);
     assert(g_dlopen_calls[1].ino != a.ino);
@@ -639,6 +660,7 @@ static void DlopenFailsBoth_DoneStillSent_NextModuleLoads() {
     SendFrameWithFds(g_peer, EncodeReply({{"a:l.so", "l.so", ""}, {"b:l.so", "l.so", ""}}), {a.fd, b.fd});
     Run(api, MakeEnv());
     ExpectRequest(10123, "com.miui.weather2", "com.miui.weather2:remote");
+    ExpectAck();
     assert(g_dlopen_calls.size() == 3);  // a, a's copy, b
     assert(g_dlopen_calls[0].ino == a.ino);
     assert(g_dlopen_calls[1].bytes == "AAAA");
@@ -660,6 +682,7 @@ static void CopyOverCap_NotAttempted() {
     SendFrameWithFds(g_peer, EncodeReply({{"a:l.so", "l.so", ""}}), {a.fd});
     Run(api, env);
     ExpectRequest(10123, "com.miui.weather2", "com.miui.weather2:remote");
+    ExpectAck();
     assert(g_dlopen_calls.size() == 1);
     assert(g_memfd_calls == 0);
     assert(g_init_calls.empty());
@@ -667,6 +690,59 @@ static void CopyOverCap_NotAttempted() {
     assert((ReadDones() == std::vector<std::string>{"a:l.so"}));
     assert(LoaderEnv{}.max_copy_bytes == kMaxLibCopyBytes);
     assert(kMaxLibCopyBytes == 64u * 1024 * 1024);
+}
+
+// (4) kAck: sent exactly once, after the Reply was decoded and before the first dlopen.
+static void Ack_SentOnceBeforeFirstDlopen() {
+    Reset();
+    ZygiskNextAPI api = MakeApi();
+    PipeLib a, b;
+    SendFrameWithFds(g_peer, EncodeReply({{"a:l.so", "l.so", ""}, {"b:l.so", "l.so", ""}}),
+                     {a.w, b.w});
+    Run(api, MakeEnv());
+    size_t req_len = EncodeRequest(Request{10123, "com.miui.weather2", "com.miui.weather2:remote"}).size();
+    assert(g_dlopen_calls.size() == 2);
+    // At the first dlopen the companion side already held exactly Request + Ack.
+    assert(g_peer_bytes_at_first_dlopen == static_cast<ssize_t>(req_len + EncodeAck().size()));
+    ExpectRequest(10123, "com.miui.weather2", "com.miui.weather2:remote");
+    ExpectAck();
+    assert((ReadDones() == std::vector<std::string>{"a:l.so", "b:l.so"}));  // no second ack
+}
+
+static void Ack_NotSentForEmptyReply() {
+    Reset();
+    ZygiskNextAPI api = MakeApi();
+    SendFrameWithFds(g_peer, EncodeReply({}), {});
+    Run(api, MakeEnv());
+    ExpectRequest(10123, "com.miui.weather2", "com.miui.weather2:remote");
+    assert(PeerSeesEof());  // nothing after the Request: no ack
+}
+
+// Fails (EPIPE) exactly the ack frame; everything else goes through.
+static ssize_t FailAckSend(int fd, const void* buf, size_t n, int flags) {
+    if (n == 12 && DecodeAck(static_cast<const uint8_t*>(buf), n)) {
+        errno = EPIPE;
+        return -1;
+    }
+    return send(fd, buf, n, flags);
+}
+
+// The ack cannot be sent (companion end gone after the Reply): nothing is loaded or dlopened.
+static void AckSendFails_NothingLoaded() {
+    Reset();
+    ZygiskNextAPI api = MakeApi();
+    PipeLib a;
+    SendFrameWithFds(g_peer, EncodeReply({{"a:l.so", "l.so", ""}}), {a.w});
+    LoaderEnv env = MakeEnv();
+    env.send_fn = &FailAckSend;
+    Run(api, env);
+    ExpectRequest(10123, "com.miui.weather2", "com.miui.weather2:remote");
+    assert(PeerSeesEof());  // no ack, no Done
+    assert(g_dlopen_calls.empty());
+    assert(g_init_calls.empty());
+    assert(LogContains("sending ack failed"));
+    assert(a.AllWritersClosed());
+    assert(IsClosedFd(g_companion_fd));
 }
 
 int main() {
@@ -690,6 +766,9 @@ int main() {
     DlopenFailsFirst_CopyAndRetrySucceeds();
     DlopenFailsBoth_DoneStillSent_NextModuleLoads();
     CopyOverCap_NotAttempted();
+    Ack_SentOnceBeforeFirstDlopen();
+    Ack_NotSentForEmptyReply();
+    AckSendFails_NothingLoaded();
     std::puts("loader_test ok");
     return 0;
 }

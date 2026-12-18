@@ -12,6 +12,9 @@ static void TPutU32(std::vector<uint8_t>& v, uint32_t x) {
 static void SetU32(std::vector<uint8_t>& v, size_t off, uint32_t x) {
     for (int i = 0; i < 4; ++i) v[off + i] = static_cast<uint8_t>(x >> (8 * i));
 }
+static uint32_t U32At(const std::vector<uint8_t>& v, size_t off) {
+    return v[off] | v[off + 1] << 8 | v[off + 2] << 16 | static_cast<uint32_t>(v[off + 3]) << 24;
+}
 static void TPutStr(std::vector<uint8_t>& v, const std::string& s) {
     TPutU32(v, static_cast<uint32_t>(s.size()));
     v.insert(v.end(), s.begin(), s.end());
@@ -168,6 +171,38 @@ static void EncodeReply_MaxLegal_RoundTrips() {
                out[i].config == in[i].config);
 }
 static void EncodeDone_EmptyId_Empty() { assert(EncodeDone("").empty()); }
+static void Ack_RoundTrip() {
+    auto b = EncodeAck();
+    assert(b.size() == 12);
+    assert(U32At(b, 0) == kMagic);
+    assert(U32At(b, 4) == 4u);
+    assert(U32At(b, 8) == 0u);
+    assert(static_cast<uint32_t>(MsgType::kAck) == 4u);
+    assert(DecodeAck(b.data(), b.size()));
+}
+static void DecodeAck_Rejects() {
+    auto good = EncodeAck();
+    auto b = good;
+    SetU32(b, 4, static_cast<uint32_t>(MsgType::kDone));  // wrong type
+    assert(!DecodeAck(b.data(), b.size()));
+    b = good;
+    b[0] = 'X';  // bad magic
+    assert(!DecodeAck(b.data(), b.size()));
+    b = good;
+    SetU32(b, 8, 1);  // declared payload without bytes
+    assert(!DecodeAck(b.data(), b.size()));
+    b.push_back(0);  // payload_len 1 with one byte: still not an ack
+    assert(!DecodeAck(b.data(), b.size()));
+    b = good;
+    b.push_back(0);  // trailing byte, payload_len 0
+    assert(!DecodeAck(b.data(), b.size()));
+    assert(!DecodeAck(good.data(), 11));  // truncated
+    assert(!DecodeAck(nullptr, 12));
+    auto d = EncodeDone("m1");  // a Done frame is not an ack
+    assert(!DecodeAck(d.data(), d.size()));
+    std::string id;
+    assert(!DecodeDone(good.data(), good.size(), &id));  // and an ack is not a Done
+}
 static void SocketPath() {
     assert(std::string(kDaemonSocketPath) == "/data/adb/vector/hyos/hyos.sock");
 }
@@ -195,6 +230,8 @@ int main() {
     EncodeReply_StringOver_Empty();
     EncodeReply_MaxLegal_RoundTrips();
     EncodeDone_EmptyId_Empty();
+    Ack_RoundTrip();
+    DecodeAck_Rejects();
     std::puts("protocol_test ok");
     return 0;
 }

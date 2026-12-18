@@ -21,7 +21,9 @@ inline constexpr uint32_t kMaxModules = 16;
 inline constexpr uint32_t kMaxStr = 4096;
 inline constexpr uint32_t kMaxMsg = 262144;
 
-enum class MsgType : uint32_t { kRequest = 1, kReply = 2, kDone = 3 };
+// kAck (app -> companion, no payload): "Reply received and decoded, module loading begins". Sent
+// once, before the first module is loaded, and only for a non-empty Reply.
+enum class MsgType : uint32_t { kRequest = 1, kReply = 2, kDone = 3, kAck = 4 };
 
 struct Request {
     uint32_t uid = 0;
@@ -41,5 +43,8 @@ std::vector<uint8_t> EncodeReply(const std::vector<ModuleEntry>& mods);
 bool DecodeReply(const uint8_t* data, size_t len, std::vector<ModuleEntry>* out);
 std::vector<uint8_t> EncodeDone(const std::string& module_id);
 bool DecodeDone(const uint8_t* data, size_t len, std::string* module_id);
+std::vector<uint8_t> EncodeAck();
+// Strict: magic, type kAck, payload_len 0 and len == 12 exactly.
+bool DecodeAck(const uint8_t* data, size_t len);
 
 }  // namespace vector::hyos

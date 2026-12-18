@@ -20,35 +20,51 @@
 //      peer uid) are leftover sentinels of the package turned into `disabled` markers. A forged
 //      package name therefore never reaches the state dir.
 //   5. Drop disabled modules and modules with unsafe ids; write a sentinel for each module that is
-//      about to be sent, then send reply bytes + fds in one sendmsg.
-//   6. Start a bounded early-death watcher, then wait (bounded) for kDone frames that clear sentinels.
-//   7. Hung init: if done_wait_ms passes with modules still pending, the app's end of the connection
-//      is still open, and /proc/<pid> still exists with the peer uid, the pending modules get
-//      disabled markers (their sentinels are removed) and the app is SIGKILLed, so a hung module
-//      never leaves an app (e.g. the launcher) stuck. Otherwise the sentinels stay for the next start.
+//      about to be sent (recording its index in the reply), then send reply bytes + fds in one sendmsg.
+//   6. Wait (ack_wait_ms, 3 s) for the app's kAck ("reply decoded, loading begins"). No valid kAck
+//      (timeout, EOF, other frame) => delivery failure, not a module fault: the sentinels just
+//      written are removed; no disabled marker, no strike, no watcher. One warning is logged.
+//   7. After the kAck: start a bounded early-death watcher, then wait (bounded) for kDone frames that
+//      clear sentinels.
+//   8. Hung init: if done_wait_ms passes with modules still pending, the app's end of the connection
+//      is still open, and /proc/<pid> still exists with the peer uid, the FIRST pending module (reply
+//      order) gets a disabled marker, every pending sentinel is removed and the app is SIGKILLed, so a
+//      hung module never leaves an app (e.g. the launcher) stuck. Otherwise the sentinels stay for
+//      the next start.
+//
+// First-unfinished blame: the loader runs modules strictly in reply order and sends kDone after each
+// one, so when modules are left unfinished only the first of them can have hung/crashed; the later
+// ones never started. Hung-init recovery, the strike limit and leftover sentinels therefore disable
+// only that first module and merely drop the others' sentinels.
 //
 // Crash safety (heuristics, both write markers under <state_dir>; re-enabling: toggle the module
 // off and on in the manager — the daemon then deletes disabled/*/<moduleId>):
-//   * Sentinel: sentinel/<package>/<moduleId> holds "<pid> <written_ms>". It is written before the
-//     lib is sent and removed when the app reports kDone for that module (module init returned).
-//     A sentinel still present when the next connection for the package arrives means that module
-//     crashed or hung during load/init, so the module is disabled for that package. Exception: a
-//     sentinel whose writer pid is still alive (and is not the connecting process) and that is
-//     younger than sentinel_in_progress_ms (30 s) belongs to a concurrent process of the same
-//     package that is still loading; it is left alone. Pid + timestamp also defends against pid
-//     reuse across reboots.
-//     Intended behaviour: kDone is only read for done_wait_ms (10 s) after the reply. A module whose
-//     init takes longer is treated as hung: step 7 disables it and kills the app right away; if the
-//     process could not be verified (gone, uid mismatch, connection closed) the sentinel stays, and
-//     the next start of the package once the sentinel is older than 30 s (or once its writer is
-//     dead) disables the module, even if the init would eventually have finished.
+//   * Sentinel: sentinel/<package>/<moduleId> holds "<pid> <written_ms> <index>" (index = position in
+//     the reply; files in the older "<pid> <written_ms>" form are still read). It is written before
+//     the lib is sent and removed when the app reports kDone for that module (module init returned).
+//     Sentinels still present when the next connection for the package arrives mean that run
+//     crashed or hung during load/init: the first of them by index (per run = writer pid +
+//     written_ms; smallest id if an index is missing) is disabled for that package, the others are
+//     removed. Exception: a sentinel whose writer pid is still alive (and is not the connecting
+//     process) and that is younger than sentinel_in_progress_ms (30 s, wall clock: it is persisted)
+//     belongs to a concurrent process of the same package that is still loading; it is left alone.
+//     Pid + timestamp also defends against pid reuse across reboots.
+//     Intended behaviour: kDone is only read for done_wait_ms (10 s, monotonic) after the kAck. A
+//     module whose init takes longer is treated as hung: step 8 disables it and kills the app right
+//     away; if the process could not be verified (gone, uid mismatch, connection closed) the sentinel
+//     stays, and the next start of the package once the sentinel is older than 30 s (or once its
+//     writer is dead) disables the module, even if the init would eventually have finished.
 //   * Early-death strikes: a non-child process's exit signal is not observable, so instead a watcher
-//     polls the app pid every watch_step_ms for up to watch_window_ms after the reply was sent. Death
-//     inside the window adds a strike in strikes/<package>; surviving the window deletes the strikes
-//     file. On kStrikeLimit consecutive early deaths, every module sent in that connection is disabled
-//     and the strikes are reset. False positives are possible (an app process legitimately killed or
-//     finishing within 10 s three times in a row, e.g. short-lived :service processes; pid reuse
-//     within the window), and false negatives too (crash after 10 s). This is deliberately coarse.
+//     polls the app pid every watch_step_ms for up to watch_window_ms (monotonic) after the reply was
+//     sent. Death inside the window adds a strike in strikes/<package> only if some module of that
+//     connection is still unfinished (sentinel still naming the pid); otherwise nobody can be blamed
+//     and the strikes are reset instead. A death caused by our own hung-init SIGKILL is never a
+//     strike. Surviving the window deletes the strikes file. On kStrikeLimit consecutive strikes, the
+//     first unfinished module of that connection is disabled and the later ones lose their sentinels;
+//     the strikes are then reset. Nothing is ever disabled wholesale. Only connections whose app sent
+//     kAck are watched. False positives are possible (an app process legitimately killed three times
+//     in a row while a module is still in init; pid reuse within the window), and false negatives
+//     too (crash after 10 s). This is deliberately coarse.
 //     Watchers never touch app memory, run at most kMaxWatchers at once (extra ones are skipped) and
 //     loop at most watch_window_ms / watch_step_ms times.
 #include "companion.h"
@@ -59,6 +75,7 @@
 #include <sys/socket.h>
 #include <sys/stat.h>
 #include <sys/un.h>
+#include <sys/xattr.h>
 #include <unistd.h>
 
 #include <atomic>
@@ -69,10 +86,10 @@
 #include <cstdlib>
 #include <csignal>
 #include <cstring>
+#include <algorithm>
 #include <map>
 #include <memory>
 #include <mutex>
-#include <set>
 #include <thread>
 #include <utility>
 
@@ -156,6 +173,9 @@ int64_t MonoMs() {
                std::chrono::steady_clock::now().time_since_epoch())
         .count();
 }
+
+// Monotonic ms for durations that tests need to control (env.mono_ms), else the steady clock.
+int64_t Mono(const CompanionEnv& env) { return env.mono_ms ? env.mono_ms() : MonoMs(); }
 
 // Waits until fd is ready for `ev` (or hung up / errored). False on timeout or poll failure.
 bool WaitFd(int fd, short ev, int64_t deadline) {
@@ -352,26 +372,60 @@ bool MarkDisabled(const CompanionEnv& e, const std::string& pkg, const std::stri
     return ok;
 }
 
-// Parses "<pid> <ms>".
-bool ParseSentinel(const std::string& s, pid_t* pid, int64_t* ms) {
-    const char* p = s.c_str();
-    char* end = nullptr;
-    errno = 0;
-    long long a = strtoll(p, &end, 10);
-    if (errno || end == p || *end != ' ' || a <= 0 || a > 0x7fffffff) return false;
-    p = end + 1;
-    errno = 0;
-    long long b = strtoll(p, &end, 10);
-    if (errno || end == p || (*end != '\n' && *end != '\0')) return false;
+// Strict parse of "<pid> <ms>" (old format) or "<pid> <ms> <index>", optionally followed by ONE
+// '\n': unsigned decimal digits separated by single spaces, nothing else (no sign, no leading or
+// extra whitespace). pid must be in 1..INT32_MAX. `index` (optional) is set to the module's position
+// in the reply, or -1 for the old format.
+bool ParseSentinel(const std::string& s, pid_t* pid, int64_t* ms, int* index = nullptr) {
+    size_t pos = 0;
+    // Reads 1..max_digits digits at pos.
+    auto num = [&](int max_digits, int64_t* out) {
+        size_t start = pos;
+        int64_t v = 0;
+        while (pos < s.size() && s[pos] >= '0' && s[pos] <= '9') {
+            if (static_cast<int>(pos - start) >= max_digits) return false;
+            v = v * 10 + (s[pos] - '0');
+            ++pos;
+        }
+        if (pos == start) return false;
+        *out = v;
+        return true;
+    };
+    int64_t a = 0, b = 0, c = -1;
+    if (!num(10, &a) || a <= 0 || a > 0x7fffffff) return false;
+    if (pos >= s.size() || s[pos] != ' ') return false;
+    ++pos;
+    if (!num(18, &b)) return false;
+    if (pos < s.size() && s[pos] == ' ') {
+        ++pos;
+        if (!num(9, &c)) return false;
+    }
+    if (pos < s.size() && s[pos] == '\n') ++pos;
+    if (pos != s.size()) return false;
     *pid = static_cast<pid_t>(a);
     *ms = b;
+    if (index) *index = static_cast<int>(c);
     return true;
 }
 
-bool WriteSentinel(const CompanionEnv& e, const std::string& pkg, const std::string& id, pid_t pid) {
+// "<pid> <written_ms> <index>": index is the module's position in the reply (load order), so the
+// next start can tell which leftover module was the one running when the process died. All
+// sentinels of one connection carry the same written_ms; (pid, written_ms) identifies the run.
+bool WriteSentinel(const CompanionEnv& e, const std::string& pkg, const std::string& id, pid_t pid,
+                   int64_t written_ms, size_t index) {
     if (!EnsureDirs(e.state_dir, {"sentinel", pkg})) return false;
-    return WriteSmallFile(SentinelPath(e, pkg, id),
-                          std::to_string(pid) + " " + std::to_string(e.now_ms()) + "\n");
+    return WriteSmallFile(SentinelPath(e, pkg, id), std::to_string(pid) + " " +
+                                                        std::to_string(written_ms) + " " +
+                                                        std::to_string(index) + "\n");
+}
+
+// True while sentinel/<pkg>/<id> exists and was written for `pid` (module not finished yet).
+bool SentinelOwnedBy(const CompanionEnv& e, const std::string& pkg, const std::string& id, pid_t pid) {
+    std::string s;
+    pid_t owner;
+    int64_t ms;
+    return ReadSmallFile(SentinelPath(e, pkg, id), &s) && ParseSentinel(s, &owner, &ms) &&
+           owner == pid;
 }
 
 // Removes the sentinel only if it was written for `pid` (another process of the package may have
@@ -384,7 +438,13 @@ void ClearSentinel(const CompanionEnv& e, const std::string& pkg, const std::str
     if (ReadSmallFile(path, &s) && ParseSentinel(s, &owner, &ms) && owner == pid) unlink(path.c_str());
 }
 
-// Turns leftover sentinels of `pkg` into disabled markers.
+// Turns leftover sentinels of `pkg` into a disabled marker for the module that was running when its
+// process died. Modules load strictly in reply order and every one writes kDone before the next
+// starts, so of one run's leftovers only the FIRST in reply order (smallest recorded index) can be
+// the culprit; the later ones never started and only have their sentinels removed.
+// Leftovers are grouped per run = (writer pid, written_ms), so a reused pid does not merge two runs;
+// unparsable files form their own group. Fallback, documented: if any member of a group lacks a usable index (old "<pid> <ms>"
+// format, junk), the lexicographically smallest id of that group is blamed instead.
 void ProcessLeftoverSentinels(const CompanionEnv& e, const std::string& pkg, pid_t peer_pid) {
     std::string dir = e.state_dir + "/sentinel/" + pkg;
     std::vector<std::string> names;
@@ -399,6 +459,12 @@ void ProcessLeftoverSentinels(const CompanionEnv& e, const std::string& pkg, pid
         }
         closedir(d);
     }
+    struct Leftover {
+        std::string id;
+        int index;
+    };
+    // (writer pid, written_ms) -> leftovers; (0, 0) collects unparsable files.
+    std::map<std::pair<pid_t, int64_t>, std::vector<Leftover>> runs;
     int64_t now = e.now_ms();
     for (const auto& id : names) {
         std::string path = dir + "/" + id;
@@ -409,15 +475,54 @@ void ProcessLeftoverSentinels(const CompanionEnv& e, const std::string& pkg, pid
         std::string s;
         pid_t owner = 0;
         int64_t ms = 0;
-        bool parsed = ReadSmallFile(path, &s) && ParseSentinel(s, &owner, &ms);
+        int index = -1;
+        bool parsed = ReadSmallFile(path, &s) && ParseSentinel(s, &owner, &ms, &index);
         int64_t age = now - ms;
         bool in_progress = parsed && owner != peer_pid && age >= 0 &&
                            age < e.sentinel_in_progress_ms && e.pid_alive(owner);
         if (in_progress) continue;
-        Logf(kLogWarn, "leftover sentinel %s/%s", pkg.c_str(), id.c_str());
-        MarkDisabled(e, pkg, id);
-        unlink(path.c_str());
+        runs[parsed ? std::make_pair(owner, ms) : std::make_pair(pid_t{0}, int64_t{0})].push_back(
+            {id, parsed ? index : -1});
     }
+    for (const auto& [owner, left] : runs) {
+        bool ordered = true;
+        for (const auto& l : left) ordered = ordered && l.index >= 0;
+        const Leftover* first = &left[0];
+        for (const auto& l : left) {
+            bool before = ordered ? (l.index < first->index ||
+                                     (l.index == first->index && l.id < first->id))
+                                  : l.id < first->id;
+            if (before) first = &l;
+        }
+        for (const auto& l : left) {
+            if (&l == first) {
+                Logf(kLogWarn, "leftover sentinel %s/%s (first unfinished%s)", pkg.c_str(),
+                     l.id.c_str(), ordered ? "" : ", by id");
+                MarkDisabled(e, pkg, l.id);
+            } else {
+                Logf(kLogInfo, "leftover sentinel %s/%s: never started, not blamed", pkg.c_str(),
+                     l.id.c_str());
+            }
+            unlink((dir + "/" + l.id).c_str());
+        }
+    }
+}
+
+// Of `ids` (reply order), the modules whose sentinel for `pid` is still there have not finished
+// init. Only the first of them is blamed (disabled); the rest never started and just lose their
+// sentinel. Returns the blamed id, or "" if every module had finished.
+std::string BlameFirstUnfinished(const CompanionEnv& e, const std::string& pkg, pid_t pid,
+                                 const std::vector<std::string>& ids) {
+    std::string blamed;
+    for (const auto& id : ids) {
+        if (!SafeComponent(id) || !SentinelOwnedBy(e, pkg, id, pid)) continue;
+        if (blamed.empty()) {
+            blamed = id;
+            MarkDisabled(e, pkg, id);
+        }
+        ClearSentinel(e, pkg, id, pid);
+    }
+    return blamed;
 }
 
 // ---------- connection limits ----------
@@ -471,12 +576,27 @@ int ReadStrikes(const CompanionEnv& e, const std::string& pkg) {
     return static_cast<int>(v);
 }
 
-void AddStrike(const CompanionEnv& e, const std::string& pkg, const std::vector<std::string>& ids) {
+// An early death only counts as a strike if some module of this connection is still unfinished
+// (its sentinel is there and still names `pid`). Nothing unfinished means nobody can be blamed: all
+// inits returned before the death, or a newer start of the package already processed the leftovers
+// (fast restart before this watcher ran), or a concurrent process of the package overwrote the
+// sentinels. Then no strike is counted and the package's strikes are reset - an empty blame NEVER
+// falls back to disabling every module. On the kStrikeLimit-th strike only the first unfinished
+// module (reply order) is disabled; the later ones' sentinels are dropped.
+void AddStrike(const CompanionEnv& e, const std::string& pkg, pid_t pid,
+               const std::vector<std::string>& ids) {
     std::lock_guard<std::mutex> lk(g_strikes_mu);
+    bool unfinished = false;
+    for (const auto& id : ids) unfinished = unfinished || (SafeComponent(id) && SentinelOwnedBy(e, pkg, id, pid));
+    if (!unfinished) {
+        Logf(kLogInfo, "early death of %s: no unfinished module, not a strike", pkg.c_str());
+        unlink(StrikesPath(e, pkg).c_str());
+        return;
+    }
     int n = ReadStrikes(e, pkg) + 1;
     Logf(kLogWarn, "early death of %s (strike %d)", pkg.c_str(), n);
     if (n >= kStrikeLimit) {
-        for (const auto& id : ids) MarkDisabled(e, pkg, id);
+        BlameFirstUnfinished(e, pkg, pid, ids);  // may find nothing if it raced: then no marker
         unlink(StrikesPath(e, pkg).c_str());
         return;
     }
@@ -489,7 +609,8 @@ void ClearStrikes(const CompanionEnv& e, const std::string& pkg) {
 }
 
 void StartWatcher(const CompanionEnv& env, pid_t pid, const std::string& pkg,
-                  const std::vector<std::string>& ids, int64_t sent_ms) {
+                  const std::vector<std::string>& ids, int64_t sent_mono_ms,
+                  std::shared_ptr<std::atomic<bool>> recovered) {
     int cur = g_watchers.load();
     do {
         if (cur >= kMaxWatchers) {
@@ -498,9 +619,9 @@ void StartWatcher(const CompanionEnv& env, pid_t pid, const std::string& pkg,
         }
     } while (!g_watchers.compare_exchange_weak(cur, cur + 1));
     try {
-        auto job = [env, pid, pkg, ids, sent_ms] {
+        auto job = [env, pid, pkg, ids, sent_mono_ms, recovered] {
             try {
-                WatchProcess(env, pid, pkg, ids, sent_ms);
+                WatchProcess(env, pid, pkg, ids, sent_mono_ms, recovered.get());
             } catch (...) {
             }
             g_watchers.fetch_sub(1);
@@ -553,11 +674,12 @@ bool PeerOpen(int fd) {
     return n > 0 || errno == EAGAIN || errno == EWOULDBLOCK || errno == EINTR;
 }
 
-// Hung init (done wait timed out): disable the still-pending modules for this package, drop their
-// sentinels, then SIGKILL the app - but only while its connection is open and /proc/<pid> still is
+// Hung init (done wait timed out): disable the first still-pending module (reply order: it is the
+// one whose init never returned; the later ones never started and only lose their sentinels), then
+// SIGKILL the app - but only while its connection is open and /proc/<pid> still is
 // the peer (same uid), so a recycled pid or an unrelated process is never killed.
 void RecoverHungApp(int app_fd, const CompanionEnv& env, const std::string& pkg, uid_t uid,
-                    pid_t pid, const std::set<std::string>& pending) {
+                    pid_t pid, const std::vector<std::string>& pending, std::atomic<bool>* recovered) {
     if (!env.pid_uid_fn || !env.kill_fn || pid <= 1) return;
     if (!PeerOpen(app_fd)) return;
     int64_t proc_uid = env.pid_uid_fn(pid);
@@ -566,31 +688,41 @@ void RecoverHungApp(int app_fd, const CompanionEnv& env, const std::string& pkg,
              pkg.c_str(), static_cast<int>(pid));
         return;
     }
-    for (const auto& id : pending) {
-        MarkDisabled(env, pkg, id);
-        ClearSentinel(env, pkg, id, pid);
-    }
-    Logf(kLogWarn, "%s (pid %d) hung in module init; %zu module(s) disabled, killing", pkg.c_str(),
-         static_cast<int>(pid), pending.size());
+    if (recovered) recovered->store(true);  // before the kill: the watcher must not count it
+    const std::string& hung = pending.front();
+    MarkDisabled(env, pkg, hung);
+    for (const auto& id : pending) ClearSentinel(env, pkg, id, pid);
+    Logf(kLogWarn, "%s (pid %d) hung in init of module %s (%zu later module(s) not started), killing",
+         pkg.c_str(), static_cast<int>(pid), hung.c_str(), pending.size() - 1);
     env.kill_fn(pid, SIGKILL);
 }
 
 void WaitForDone(int app_fd, const CompanionEnv& env, const std::string& pkg, uid_t uid, pid_t pid,
-                 const std::vector<std::string>& ids) {
-    std::set<std::string> pending(ids.begin(), ids.end());
+                 const std::vector<std::string>& ids, std::atomic<bool>* recovered) {
+    std::vector<std::string> pending(ids);  // reply order
     int64_t deadline = MonoMs() + env.done_wait_ms;
     std::vector<uint8_t> f;
     while (!pending.empty()) {
         Io r = RecvFrame(app_fd, deadline, &f, nullptr);
         if (r != Io::kOk) {
             // EOF / junk: the next start decides via the sentinels. Timeout: hung init.
-            if (r == Io::kFail && MonoMs() >= deadline) RecoverHungApp(app_fd, env, pkg, uid, pid, pending);
+            if (r == Io::kFail && MonoMs() >= deadline) RecoverHungApp(app_fd, env, pkg, uid, pid, pending, recovered);
             return;
         }
         std::string id;
         if (!DecodeDone(f.data(), f.size(), &id)) return;
-        if (pending.erase(id) == 1) ClearSentinel(env, pkg, id, pid);
+        auto it = std::find(pending.begin(), pending.end(), id);
+        if (it == pending.end()) continue;
+        pending.erase(it);
+        ClearSentinel(env, pkg, id, pid);
     }
+}
+
+// The app's kAck after a non-empty reply: true only for one valid kAck frame within ack_wait_ms.
+bool WaitForAck(int app_fd, const CompanionEnv& env) {
+    std::vector<uint8_t> f;
+    return RecvFrame(app_fd, MonoMs() + env.ack_wait_ms, &f, nullptr) == Io::kOk &&
+           DecodeAck(f.data(), f.size());
 }
 
 bool PeerCred(int fd, const CompanionEnv& env, uid_t* uid, pid_t* pid) {
@@ -649,6 +781,22 @@ int64_t DefaultPidUid(pid_t pid) {
 }  // namespace
 
 // Steps 2.. of HandleConnection, after the peer identity and the in-flight slot are settled.
+// The library arrives as a memfd made by the root daemon, so it carries that domain's label; an
+// app domain may not receive it, nor map it executable. Relabel it with the one type our policy
+// (sepolicy.rule: `allow * xposed_data {file dir} *`) opens to every domain, the same way the
+// daemon stages libraries for system_server. Failure only costs the app its module (logged).
+void LabelLibFdForApps(int fd, const std::string& id) {
+#if defined(__ANDROID__) && !defined(VECTOR_HOST_TEST)
+    static constexpr char kCtx[] = "u:object_r:xposed_data:s0";
+    if (fsetxattr(fd, "security.selinux", kCtx, sizeof(kCtx), 0) != 0) {
+        Logf(kLogWarn, "companion: cannot relabel lib fd of %s (errno=%d)", id.c_str(), errno);
+    }
+#else
+    (void)fd;
+    (void)id;
+#endif
+}
+
 void ServeConnection(int app_fd, const CompanionEnv& env, uid_t uid, pid_t pid);
 
 int InflightForTest() {
@@ -711,18 +859,20 @@ CompanionEnv DefaultEnv() {
 }
 
 void WatchProcess(const CompanionEnv& env, pid_t pid, const std::string& package,
-                  const std::vector<std::string>& sent_ids, int64_t reply_sent_ms) {
+                  const std::vector<std::string>& sent_ids, int64_t reply_sent_mono_ms,
+                  const std::atomic<bool>* recovered) {
     int step = env.watch_step_ms > 0 ? env.watch_step_ms : 1000;
     int steps = env.watch_window_ms / step;
     if (steps < 1) steps = 1;
     if (steps > 600) steps = 600;
     for (int i = 0; i < steps; ++i) {
         env.sleep_ms(step);
-        int64_t elapsed = env.now_ms() - reply_sent_ms;
+        int64_t elapsed = Mono(env) - reply_sent_mono_ms;
         bool alive = env.pid_alive(pid);
         if (!alive) {
+            if (recovered && recovered->load()) return;  // our own hung-init SIGKILL: not a strike
             if (elapsed < env.watch_window_ms) {
-                AddStrike(env, package, sent_ids);
+                AddStrike(env, package, pid, sent_ids);
             } else {
                 ClearStrikes(env, package);
             }
@@ -741,6 +891,8 @@ void HandleConnection(int app_fd, const CompanionEnv& env) {
         SendEmpty(app_fd, env);
         return;
     }
+    Logf(kLogInfo, "companion: connection from uid=%u pid=%d", static_cast<unsigned>(uid),
+         static_cast<int>(pid));
     InflightSlot slot(uid, env);  // before any other work
     if (!slot.Held()) {
         Logf(kLogWarn, "too many connections (uid %u), empty reply", static_cast<unsigned>(uid));
@@ -759,6 +911,8 @@ bool HandleConnectionAsync(int app_fd, const CompanionEnv& env) {
         close(app_fd);
         return false;
     }
+    Logf(kLogInfo, "companion: connection from uid=%u pid=%d", static_cast<unsigned>(uid),
+         static_cast<int>(pid));
     std::shared_ptr<InflightSlot> slot;
     try {
         slot = std::make_shared<InflightSlot>(uid, env);
@@ -803,17 +957,23 @@ bool HandleConnectionAsync(int app_fd, const CompanionEnv& env) {
 void ServeConnection(int app_fd, const CompanionEnv& env, uid_t uid, pid_t pid) {
     std::vector<uint8_t> frame;
     Request body;
-    if (RecvFrame(app_fd, MonoMs() + env.app_read_timeout_ms, &frame, nullptr) != Io::kOk ||
-        !DecodeRequest(frame.data(), frame.size(), &body)) {
-        Log(kLogWarn, "bad app request");
+    Io io = RecvFrame(app_fd, MonoMs() + env.app_read_timeout_ms, &frame, nullptr);
+    if (io != Io::kOk || !DecodeRequest(frame.data(), frame.size(), &body)) {
+        Logf(kLogWarn, "bad app request (io=%d errno=%d frame=%zu peer uid=%u pid=%d)",
+             static_cast<int>(io), errno, frame.size(), static_cast<unsigned>(uid),
+             static_cast<int>(pid));
         SendEmpty(app_fd, env);
         return;
     }
     if (!IsTargetUid(uid) || !SafeComponent(body.package)) {
+        Logf(kLogWarn, "companion: request rejected (uid=%u package=%s)",
+             static_cast<unsigned>(uid), body.package.c_str());
         SendEmpty(app_fd, env);
         return;
     }
     const std::string& pkg = body.package;
+    Logf(kLogInfo, "companion: request uid=%u package=%s process=%s", static_cast<unsigned>(uid),
+         pkg.c_str(), body.process.c_str());
 
     // Identity from the kernel, never from the body.
     auto fwd = EncodeRequest(Request{static_cast<uint32_t>(uid), pkg, body.process});
@@ -825,10 +985,12 @@ void ServeConnection(int app_fd, const CompanionEnv& env, uid_t uid, pid_t pid) 
     std::vector<ModuleEntry> mods;
     FdList lib_fds;
     if (!QueryDaemon(env, fwd, &mods, &lib_fds)) {
+        Logf(kLogWarn, "companion: daemon query failed for %s", pkg.c_str());
         lib_fds.CloseAll();
         SendEmpty(app_fd, env);
         return;
     }
+    Logf(kLogInfo, "companion: daemon returned %zu module(s) for %s", mods.size(), pkg.c_str());
     if (mods.empty()) {
         SendEmpty(app_fd, env);
         return;
@@ -839,12 +1001,14 @@ void ServeConnection(int app_fd, const CompanionEnv& env, uid_t uid, pid_t pid) 
     std::vector<ModuleEntry> kept;
     FdList kept_fds;
     std::vector<std::string> kept_ids;
+    int64_t written_ms = env.now_ms();  // one timestamp for the whole run
     kept_fds.Reserve(mods.size());  // Push below cannot throw after Take()
     for (size_t i = 0; i < mods.size(); ++i) {
         const std::string& id = mods[i].id;
         int f = lib_fds.Take(i);
+        LabelLibFdForApps(f, id);
         if (!SafeComponent(id) || PathExists(DisabledPath(env, pkg, id)) ||
-            !WriteSentinel(env, pkg, id, pid)) {
+            !WriteSentinel(env, pkg, id, pid, written_ms, kept_ids.size())) {
             close(f);
             continue;
         }
@@ -856,16 +1020,29 @@ void ServeConnection(int app_fd, const CompanionEnv& env, uid_t uid, pid_t pid) 
     auto reply = EncodeReply(kept);  // kept is a subset of a decoded reply: within limits
     bool sent = !reply.empty() &&
                 SendAll(app_fd, reply, kept_fds.Raw(), MonoMs() + env.app_send_timeout_ms);
+    int send_errno = errno;
     kept_fds.CloseAll();  // the app has its own copies now
+    Logf(kLogInfo, "companion: reply to %s sent=%d kept=%zu errno=%d", pkg.c_str(), sent ? 1 : 0,
+         kept.size(), sent ? 0 : send_errno);
     if (!sent) {
         for (const auto& id : kept_ids) ClearSentinel(env, pkg, id, pid);
         if (reply.empty()) SendEmpty(app_fd, env);
         return;
     }
     if (kept_ids.empty()) return;
+    int64_t sent_mono_ms = Mono(env);
 
-    StartWatcher(env, pid, pkg, kept_ids, env.now_ms());
-    WaitForDone(app_fd, env, pkg, uid, pid, kept_ids);
+    // No kAck (timeout, EOF, wrong frame): the app never got to loading modules, so nothing that
+    // happens to it can be blamed on a module. Drop the sentinels; no markers, strikes or watcher.
+    if (!WaitForAck(app_fd, env)) {
+        for (const auto& id : kept_ids) ClearSentinel(env, pkg, id, pid);
+        Logf(kLogWarn, "companion: no ack from %s (pid %d): reply not delivered, nothing blamed",
+             pkg.c_str(), static_cast<int>(pid));
+        return;
+    }
+    auto recovered = std::make_shared<std::atomic<bool>>(false);  // set by the hung-init recovery
+    StartWatcher(env, pid, pkg, kept_ids, sent_mono_ms, recovered);
+    WaitForDone(app_fd, env, pkg, uid, pid, kept_ids, recovered.get());
 }
 
 }  // namespace vector::hyos
@@ -875,14 +1052,22 @@ namespace {
 void OnCompanionLoaded() { vector::hyos::Log(vector::hyos::kLogInfo, "hyos companion loaded"); }
 
 // Called synchronously from the provider's single poll loop: must return quickly. The handler runs
-// on a detached thread and closes fd; every other path closes it inside HandleConnectionAsync.
+// on a detached thread, so it gets its OWN copy of the connection: the provider closes `fd` as soon
+// as this returns (seen on a device: the thread's first read failed with EBADF), whatever the API
+// header says. HandleConnectionAsync closes the copy on every path; `fd` itself is left to the
+// provider.
 void OnModuleConnected(int fd) {
+    int own = fcntl(fd, F_DUPFD_CLOEXEC, 3);
+    if (own < 0) {
+        vector::hyos::Log(vector::hyos::kLogError, "companion: cannot duplicate connection fd");
+        return;
+    }
     try {
-        vector::hyos::HandleConnectionAsync(fd, vector::hyos::DefaultEnv());
+        vector::hyos::HandleConnectionAsync(own, vector::hyos::DefaultEnv());
     } catch (...) {
         // DefaultEnv() threw (allocation): nothing took ownership yet.
         vector::hyos::Log(vector::hyos::kLogError, "companion: exception while dispatching connection");
-        close(fd);
+        close(own);
     }
 }
 

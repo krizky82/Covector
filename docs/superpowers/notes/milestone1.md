@@ -37,6 +37,21 @@ Expected log lines (tag `VectorHyos` / Vector loader):
 - [ ] `/data/adb/vector/hyos/disabled/com.miui.weather2/<moduleId>` exists: ______
 - [ ] Re-enable = toggle the module off and on in the manager; the marker above is deleted and the module loads into weather2 again: ______
 - [ ] Hang variant (`native_init` loops forever): after ~10 s the app is killed, the marker is written, the next start runs without the module: ______
+- [ ] Two modules, the FIRST one faulting/hanging: only the first gets a `disabled/` marker; the second has neither marker nor sentinel and loads on the next start: ______
+
+Ack + first-unfinished blame (companion <-> app only; the daemon never sees these frames): after
+decoding a non-empty Reply and taking its fds, the loader sends one `kAck` frame (type 4, no
+payload) before loading the first module. The companion waits `ack_wait_ms` (3 s) for it; without
+a valid kAck (timeout, EOF, other frame) the reply counts as undelivered: the sentinels it just
+wrote are removed and no marker, strike or early-death watcher follows (one warning in the log).
+Modules run in reply order and each sends kDone before the next starts, so of the unfinished
+modules only the first can be at fault: hung-init recovery, the third early-death strike and
+leftover sentinels disable only that first one and just remove the later ones' sentinels. Sentinel
+files record the reply index (`<pid> <ms> <index>`, one ms per connection); leftovers are grouped
+per run (pid + written ms, so a reused pid does not merge runs), and a group with a missing index
+falls back to the smallest module id. An early death only counts as a strike while a module of
+that connection is still unfinished; otherwise nobody is blamed and the strikes reset, so nothing
+is ever disabled wholesale. The companion's own hung-init SIGKILL is never a strike.
 
 ## 5b. Device-only checks (cannot be settled on host)
 - [ ] (a) bionic with `ANDROID_DLEXT_USE_LIBRARY_FD` may report the fd-loaded module lib under a `/memfd:...` name instead of `/vxh/<pkg>/<lib>`: verify the names the callbacks receive and that name matching (suffix on the lib basename) still works: ______

@@ -114,10 +114,11 @@ struct Conn {
     }
 };
 
-bool SendAll(int fd, const std::vector<uint8_t>& b, int64_t deadline) {
+bool SendAll(int fd, const std::vector<uint8_t>& b, int64_t deadline, const LoaderEnv& env) {
+    auto snd = env.send_fn ? env.send_fn : &::send;
     size_t off = 0;
     while (off < b.size()) {
-        ssize_t r = send(fd, b.data() + off, b.size() - off, MSG_DONTWAIT | MSG_NOSIGNAL);
+        ssize_t r = snd(fd, b.data() + off, b.size() - off, MSG_DONTWAIT | MSG_NOSIGNAL);
         if (r < 0) {
             if (errno == EINTR) continue;
             if ((errno == EAGAIN || errno == EWOULDBLOCK) && WaitFd(fd, POLLOUT, deadline)) continue;
@@ -130,10 +131,17 @@ bool SendAll(int fd, const std::vector<uint8_t>& b, int64_t deadline) {
 
 // Reads exactly n bytes before `deadline`, collecting SCM_RIGHTS fds into `fds`. Truncated control
 // data or more than kMaxModules fds in total is a failure (received fds stay owned by `fds`).
+const char* g_recv_why = "";
+int g_recv_errno = 0;
+
 bool RecvExact(int fd, uint8_t* buf, size_t n, int64_t deadline, FdSet* fds) {
     size_t got = 0;
     while (got < n) {
-        if (!WaitFd(fd, POLLIN, deadline)) return false;
+        if (!WaitFd(fd, POLLIN, deadline)) {
+            g_recv_why = "timeout/poll";
+            g_recv_errno = errno;
+            return false;
+        }
         iovec iov{buf + got, n - got};
         alignas(cmsghdr) char cbuf[CMSG_SPACE(sizeof(int) * kMaxModules)];
         msghdr m{};
@@ -144,6 +152,8 @@ bool RecvExact(int fd, uint8_t* buf, size_t n, int64_t deadline, FdSet* fds) {
         ssize_t r = recvmsg(fd, &m, MSG_DONTWAIT | MSG_CMSG_CLOEXEC);
         if (r < 0) {
             if (errno == EAGAIN || errno == EWOULDBLOCK || errno == EINTR) continue;
+            g_recv_why = "recvmsg";
+            g_recv_errno = errno;
             return false;
         }
         bool overflow = false;
@@ -161,8 +171,16 @@ bool RecvExact(int fd, uint8_t* buf, size_t n, int64_t deadline, FdSet* fds) {
                 }
             }
         }
-        if (overflow || (m.msg_flags & MSG_CTRUNC)) return false;
-        if (r == 0) return false;  // EOF (e.g. companion sent nothing)
+        if (overflow || (m.msg_flags & MSG_CTRUNC)) {
+            g_recv_why = overflow ? "fd overflow" : "ctrunc";
+            g_recv_errno = static_cast<int>(m.msg_controllen);  // control bytes the kernel returned
+            return false;
+        }
+        if (r == 0) {  // EOF (e.g. companion sent nothing)
+            g_recv_why = "eof";
+            g_recv_errno = 0;
+            return false;
+        }
         got += static_cast<size_t>(r);
     }
     return true;
@@ -174,13 +192,22 @@ uint32_t LoadU32(const uint8_t* p) {
 }
 
 bool RecvReply(int fd, int64_t deadline, std::vector<ModuleEntry>* mods, FdSet* fds) {
+    g_recv_why = "";
+    g_recv_errno = 0;
     std::vector<uint8_t> f(12);
     if (!RecvExact(fd, f.data(), 12, deadline, fds)) return false;
     uint32_t plen = LoadU32(f.data() + 8);
-    if (plen > kMaxMsg - 12) return false;
+    if (plen > kMaxMsg - 12) {
+        g_recv_why = "oversize";
+        return false;
+    }
     f.resize(12 + static_cast<size_t>(plen));
     if (plen > 0 && !RecvExact(fd, f.data() + 12, plen, deadline, fds)) return false;
-    return DecodeReply(f.data(), f.size(), mods);
+    if (!DecodeReply(f.data(), f.size(), mods)) {
+        g_recv_why = "decode";
+        return false;
+    }
+    return true;
 }
 
 // Copies the whole regular file behind `src` (from offset 0, at most env.max_copy_bytes) into a new
@@ -290,13 +317,13 @@ void LoadOne(const ModuleEntry& m, int fd, const LoaderEnv& env) {
     Logf(kLogInfo, "module %s loaded", m.id.c_str());
 }
 
-void SendDone(int conn, const std::string& id, int timeout_ms) {
+void SendDone(int conn, const std::string& id, int timeout_ms, const LoaderEnv& env) {
     std::vector<uint8_t> b = EncodeDone(id);
     if (b.empty()) {
         Logf(kLogWarn, "cannot encode done for module '%s'", id.c_str());
         return;
     }
-    if (!SendAll(conn, b, MonoMs() + timeout_ms))
+    if (!SendAll(conn, b, MonoMs() + timeout_ms, env))
         Logf(kLogWarn, "sending done for module %s failed", id.c_str());
 }
 
@@ -322,30 +349,38 @@ void RunLoaderImpl(const ZnHyosAppSpecializeArgs* args, const ZygiskNextAPI* api
         return;
     }
     int64_t deadline = MonoMs() + env.recv_timeout_ms;
-    if (!SendAll(conn.fd, bytes, deadline)) {
-        Log(kLogWarn, "sending request failed");
+    if (!SendAll(conn.fd, bytes, deadline, env)) {
+        Logf(kLogWarn, "sending request failed (errno=%d fd=%d uid=%u)", errno, conn.fd,
+             static_cast<unsigned>(uid));
         return;
     }
     FdSet fds;
     std::vector<ModuleEntry> mods;
     if (!RecvReply(conn.fd, deadline, &mods, &fds)) {
-        Log(kLogWarn, "no reply from companion; starting without modules");
+        Logf(kLogWarn, "no reply from companion (%s, errno=%d); starting without modules",
+             g_recv_why, g_recv_errno);
         return;
     }
     if (fds.n != mods.size()) {
         Logf(kLogError, "reply has %zu modules but %zu fds; loading none", mods.size(), fds.n);
         // Still acknowledge every id so the companion does not treat them as crashed.
-        for (const auto& m : mods) SendDone(conn.fd, m.id, env.done_timeout_ms);
+        for (const auto& m : mods) SendDone(conn.fd, m.id, env.done_timeout_ms, env);
         return;
     }
     if (mods.empty()) return;
+    // kAck: the Reply arrived intact (fds included); loading begins. Without it the companion treats
+    // the reply as undelivered and stops watching this app, so nothing is loaded if it cannot be sent.
+    if (!SendAll(conn.fd, EncodeAck(), MonoMs() + env.done_timeout_ms, env)) {
+        Logf(kLogWarn, "sending ack failed (errno=%d); starting without modules", errno);
+        return;
+    }
     HostEnv host = env.host_env ? *env.host_env : HostEnv{};
     host.api = api;
     HostSetEnv(host);
     HostInstallLoaderHooks();
     for (size_t i = 0; i < mods.size(); ++i) {
         LoadOne(mods[i], fds.Take(i), env);
-        SendDone(conn.fd, mods[i].id, env.done_timeout_ms);
+        SendDone(conn.fd, mods[i].id, env.done_timeout_ms, env);
     }
 }
 

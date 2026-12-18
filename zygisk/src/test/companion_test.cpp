@@ -133,6 +133,9 @@ static void SendAllT(int fd, const std::vector<uint8_t>& b) {
     }
 }
 
+// The loader's "Reply received, module loading begins" frame.
+static void SendAck(int fd) { SendAllT(fd, EncodeAck()); }
+
 static std::string ReadAllFd(int fd) {
     std::string s;
     char b[256];
@@ -466,7 +469,9 @@ static void Sentinel_WrittenBeforeSend() {
     env.connect_daemon = d.Hook();
     std::string s1 = env.state_dir + "/sentinel/com.a/m1";
     std::string s2 = env.state_dir + "/sentinel/com.a/m2";
-    std::string expect = std::to_string(getpid()) + " 1000000\n";
+    // "<pid> <written_ms> <index in reply order>"
+    std::string expect1 = std::to_string(getpid()) + " 1000000 0\n";
+    std::string expect2 = std::to_string(getpid()) + " 1000000 1\n";
     std::string seen1, seen2;
     auto r = RunApp(env, EncodeRequest(AppReq()), [&](int, AppResult&) {
         seen1 = ReadFile(s1);
@@ -474,8 +479,8 @@ static void Sentinel_WrittenBeforeSend() {
     });
     d.Join();
     assert(r.mods.size() == 2);
-    assert(seen1 == expect);
-    assert(seen2 == expect);
+    assert(seen1 == expect1);
+    assert(seen2 == expect2);
     struct stat st;
     assert(stat((env.state_dir + "/sentinel/com.a").c_str(), &st) == 0);
     assert((st.st_mode & 0777) == 0700);
@@ -493,6 +498,7 @@ static void Done_ClearsSentinel() {
     std::string s2 = env.state_dir + "/sentinel/com.a/m2";
     auto t0 = std::chrono::steady_clock::now();
     auto r = RunApp(env, EncodeRequest(AppReq()), [&](int fd, AppResult&) {
+        SendAck(fd);
         SendAllT(fd, EncodeDone("m1"));
         SendAllT(fd, EncodeDone("unknown"));  // not sent in this connection: ignored
     });
@@ -524,6 +530,7 @@ static void Done_AllCleared_ReturnsWithoutEOF() {
     std::vector<uint8_t> f;
     std::vector<int> fds;
     assert(ReadFrameT(sv[0], &f, &fds));
+    SendAck(sv[0]);
     SendAllT(sv[0], EncodeDone("m2"));
     SendAllT(sv[0], EncodeDone("m1"));
     comp.join();  // must return without the app closing
@@ -551,6 +558,7 @@ static void Done_WaitBounded() {
     std::vector<uint8_t> f;
     std::vector<int> fds;
     assert(ReadFrameT(sv[0], &f, &fds));
+    SendAck(sv[0]);
     comp.join();  // app never closes, never sends Done
     auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(
                   std::chrono::steady_clock::now() - t0).count();
@@ -558,7 +566,7 @@ static void Done_WaitBounded() {
     assert(ms >= 250);
     assert(ms < 1500);
     assert(ReadFile(env.state_dir + "/sentinel/com.a/m1") ==
-           std::to_string(getpid()) + " 1000000\n");
+           std::to_string(getpid()) + " 1000000 0\n");
     close(sv[0]);
     close(sv[1]);
     CloseAll(fds);
@@ -574,7 +582,7 @@ static void Sentinel_Leftover_DisablesModuleAndSkipsIt() {
     d.contents = {"A", "B"};
     d.keep_write_ends = true;
     env.connect_daemon = d.Hook();
-    auto r = RunApp(env, EncodeRequest(AppReq()));
+    auto r = RunApp(env, EncodeRequest(AppReq()), [](int fd, AppResult&) { SendAck(fd); });
     d.Join();
     assert(r.mods.size() == 1);
     assert(r.mods[0].id == "m2");
@@ -695,7 +703,7 @@ static void NativeIds_ColonAccepted_SlashRejected() {
     d.contents = {"1", "2", "3"};
     d.keep_write_ends = true;
     env.connect_daemon = d.Hook();
-    auto r = RunApp(env, EncodeRequest(AppReq()));
+    auto r = RunApp(env, EncodeRequest(AppReq()), [](int fd, AppResult&) { SendAck(fd); });
     d.Join();
     assert(r.mods.size() == 1);
     assert(r.mods[0].id == "com.a.b:libfoo.so");
@@ -714,6 +722,7 @@ struct FakeClock {
 static CompanionEnv WatchEnv(const std::string& dir, FakeClock* c, bool alive) {
     auto env = TestEnv(dir);
     env.now_ms = [c] { return c->t; };
+    env.mono_ms = [c] { return c->t; };  // the watch window runs on the monotonic clock
     env.sleep_ms = [c](int ms) {
         c->t += ms;
         ++c->sleeps;
@@ -722,10 +731,14 @@ static CompanionEnv WatchEnv(const std::string& dir, FakeClock* c, bool alive) {
     return env;
 }
 
-static void Strikes_ThreeEarlyDeaths_DisableAll() {
+// Three early deaths while modules were unfinished: strikes count; the third blames only the first.
+static void Strikes_ThreeEarlyDeaths_FirstUnfinishedDisabled() {
     std::string dir = NewStateDir();
     std::string strikes = dir + "/strikes/com.a";
     std::vector<std::string> ids{"m1", "m2"};
+    MkdirP(dir + "/sentinel/com.a");
+    WriteFileT(dir + "/sentinel/com.a/m1", "4242 1000 0\n");
+    WriteFileT(dir + "/sentinel/com.a/m2", "4242 1000 1\n");
     FakeClock c;
     auto env = WatchEnv(dir, &c, false);
     WatchProcess(env, 4242, "com.a", ids, c.t);
@@ -737,8 +750,29 @@ static void Strikes_ThreeEarlyDeaths_DisableAll() {
     assert(!Exists(dir + "/disabled/com.a/m1"));
     WatchProcess(env, 4242, "com.a", ids, c.t);
     assert(Exists(dir + "/disabled/com.a/m1"));
-    assert(Exists(dir + "/disabled/com.a/m2"));
+    assert(!Exists(dir + "/disabled/com.a/m2"));
     assert(!Exists(strikes));
+}
+
+// Every module finished init (no sentinel of the pid left), then the app died early three times:
+// nobody can be blamed => no strike is counted, nothing is ever disabled (never "disable all").
+static void Strikes_AllFinished_NoStrikeNoDisable() {
+    std::string dir = NewStateDir();
+    MkdirP(dir + "/strikes");
+    WriteFileT(dir + "/strikes/com.a", "2\n");
+    FakeClock c;
+    auto env = WatchEnv(dir, &c, false);
+    for (int i = 0; i < 3; ++i) WatchProcess(env, 4242, "com.a", {"m1", "m2"}, c.t);
+    assert(!Exists(dir + "/strikes/com.a"));  // reset
+    assert(!Exists(dir + "/disabled"));
+    // Same when a concurrent process of the package overwrote the sentinels (other owner pid).
+    MkdirP(dir + "/sentinel/com.a");
+    WriteFileT(dir + "/sentinel/com.a/m1", "9999 1000 0\n");
+    WriteFileT(dir + "/strikes/com.a", "2\n");
+    WatchProcess(env, 4242, "com.a", {"m1", "m2"}, c.t);
+    assert(!Exists(dir + "/strikes/com.a"));
+    assert(!Exists(dir + "/disabled"));
+    assert(ReadFile(dir + "/sentinel/com.a/m1") == "9999 1000 0\n");  // not ours: untouched
 }
 
 static void Strikes_Survive10s_ClearsStrikes() {
@@ -783,13 +817,17 @@ static void Watcher_ScheduledWithSentIds() {
     env.spawn_watcher = [&jobs](std::function<void()> j) { jobs.push_back(std::move(j)); };
     MkdirP(env.state_dir + "/strikes");
     WriteFileT(env.state_dir + "/strikes/com.a", "2\n");
-    auto r = RunApp(env, EncodeRequest(AppReq()));
+    auto r = RunApp(env, EncodeRequest(AppReq()), [](int fd, AppResult&) { SendAck(fd); });
     d.Join();
     assert(r.mods.size() == 2);
     assert(jobs.size() == 1);
-    jobs[0]();  // pid_alive=false => third strike => disable everything sent
+    // pid_alive=false => third strike. Neither module sent kDone: only the first unfinished one
+    // (m1, reply order) is blamed; m2 never started, its sentinel is just removed.
+    jobs[0]();
     assert(Exists(env.state_dir + "/disabled/com.a/m1"));
-    assert(Exists(env.state_dir + "/disabled/com.a/m2"));
+    assert(!Exists(env.state_dir + "/disabled/com.a/m2"));
+    assert(!Exists(env.state_dir + "/sentinel/com.a/m1"));
+    assert(!Exists(env.state_dir + "/sentinel/com.a/m2"));
     assert(!Exists(env.state_dir + "/strikes/com.a"));
     CloseAll(r.fds);
 }
@@ -815,6 +853,7 @@ static void Watchers_CappedAt16() {
         d.contents = {"A"};
         env.connect_daemon = d.Hook();
         auto r = RunApp(env, EncodeRequest(AppReq()), [](int fd, AppResult&) {
+            SendAck(fd);
             SendAllT(fd, EncodeDone("m1"));
         });
         d.Join();
@@ -829,6 +868,7 @@ static void Watchers_CappedAt16() {
     d.contents = {"A"};
     env.connect_daemon = d.Hook();
     auto r = RunApp(env, EncodeRequest(AppReq()), [](int fd, AppResult&) {
+        SendAck(fd);
         SendAllT(fd, EncodeDone("m1"));
     });
     d.Join();
@@ -866,6 +906,27 @@ static void ConnectUnix_Listening_Connects() {
 static void CompanionModule_Exported() {
     assert(zn_companion_module.target_api_version == ZYGISK_NEXT_API_VERSION);
     assert(zn_companion_module.onModuleConnected != nullptr);
+}
+
+// The provider closes the fd it passes to onModuleConnected as soon as the callback returns; the
+// handler must keep working on its own copy (device: the thread's read failed with EBADF).
+static void OnModuleConnected_ProviderClosesFdAfterReturn_HandlerStillServes() {
+    int sv[2];
+    assert(socketpair(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0, sv) == 0);
+    zn_companion_module.onModuleConnected(sv[1]);
+    close(sv[1]);  // what the provider does right after the callback returns
+    std::vector<uint8_t> req = EncodeRequest(Request{getuid(), "com.example.app", "com.example.app"});
+    assert(write(sv[0], req.data(), req.size()) == static_cast<ssize_t>(req.size()));
+    std::vector<uint8_t> f;
+    std::vector<ModuleEntry> mods;
+    assert(ReadFrameT(sv[0], &f, nullptr));  // a reply arrives (empty: no daemon on the host)
+    assert(DecodeReply(f.data(), f.size(), &mods) && mods.empty());
+    // The detached handler releases its in-flight slot only after sending the reply; wait (bounded)
+    // so later tests that count slots do not see it.
+    for (int i = 0; i < 500 && InflightForTest() != 0; ++i)
+        std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    assert(InflightForTest() == 0);
+    close(sv[0]);
 }
 
 // ---------- fix round 1 ----------
@@ -943,6 +1004,7 @@ static void Limit_PerUidCap_EmptyReplyAndCounterReleased() {
     assert(InflightForTest() == 0);
     // Slots are usable again.
     auto r2 = RunApp(env, EncodeRequest(AppReq()), [](int fd, AppResult&) {
+        SendAck(fd);
         SendAllT(fd, EncodeDone("m1"));
     });
     d.Join();
@@ -992,6 +1054,7 @@ static void Limit_CountersZero_AfterNormalAndErrorExits() {
         d.contents = {"A", "B"};
         env.connect_daemon = d.Hook();
         auto r = RunApp(env, EncodeRequest(AppReq()), [](int fd, AppResult&) {
+            SendAck(fd);
             SendAllT(fd, EncodeDone("m1"));
             SendAllT(fd, EncodeDone("m2"));
         });
@@ -1054,6 +1117,7 @@ static void Sentinel_DoneTimeout_LeavesSentinelAndNextStartDisables() {
         d.contents = {"A"};
         env.connect_daemon = d.Hook();
         auto r = RunApp(env, EncodeRequest(AppReq()), [](int fd, AppResult&) {
+            SendAck(fd);
             std::this_thread::sleep_for(std::chrono::milliseconds(400));  // init > done window
             SendAllT(fd, EncodeDone("m1"));                                // too late: not read
         });
@@ -1061,7 +1125,7 @@ static void Sentinel_DoneTimeout_LeavesSentinelAndNextStartDisables() {
         assert(r.mods.size() == 1);
         CloseAll(r.fds);
     }
-    assert(ReadFile(s1) == "5001 1000000\n");
+    assert(ReadFile(s1) == "5001 1000000 0\n");
     assert(!Exists(env.state_dir + "/disabled/com.a/m1"));
     // Next process of the package starts after the stale threshold.
     now = 1000000 + 501;
@@ -1117,6 +1181,7 @@ static void RunHang(const CompanionEnv& env, FakeDaemon& d, const std::vector<st
     std::vector<uint8_t> f;
     std::vector<int> fds;
     assert(ReadFrameT(sv[0], &f, &fds));
+    SendAck(sv[0]);
     for (const auto& id : done_ids) SendAllT(sv[0], EncodeDone(id));
     if (!keep_open) close(sv[0]);
     comp.join();
@@ -1354,6 +1419,312 @@ static void DaemonBudget_SharedByConnectAndExchange() {
     assert(CompanionEnv{}.app_read_timeout_ms == 1500 && CompanionEnv{}.app_send_timeout_ms == 1500);
 }
 
+// ---------- kAck + first-unfinished blame ----------
+
+// Waits (bounded) until the companion closes its end of `fd`.
+static void WaitCompanionClosed(int fd) {
+    pollfd p{fd, POLLIN, 0};
+    for (int i = 0; i < 50; ++i) {
+        if (poll(&p, 1, 100) > 0) {
+            char c;
+            if (recv(fd, &c, 1, MSG_DONTWAIT) == 0) return;
+        }
+    }
+}
+
+// (1) No ack: delivery failed, not a module fault. Sentinels removed; no marker, strike, watcher, kill.
+static void Ack_Missing_ClearsSentinels_NoMarkerNoStrikeNoWatcher() {
+    assert(CompanionEnv{}.ack_wait_ms == 3000);
+    enum { kTimeout, kEof, kBadFrame };
+    for (int mode : {kTimeout, kEof, kBadFrame}) {
+        int before = FdCount();
+        KillRec k;
+        auto env = HangEnv(&k, getuid());
+        env.ack_wait_ms = 200;
+        int jobs = 0;
+        env.spawn_watcher = [&jobs](std::function<void()>) { ++jobs; };
+        MkdirP(env.state_dir + "/strikes");
+        WriteFileT(env.state_dir + "/strikes/com.a", "2\n");
+        FakeDaemon d;
+        d.mods = TwoMods();
+        d.contents = {"A", "B"};
+        env.connect_daemon = d.Hook();
+        auto t0 = std::chrono::steady_clock::now();
+        auto r = RunApp(env, EncodeRequest(AppReq()), [mode](int fd, AppResult&) {
+            if (mode == kBadFrame) SendAllT(fd, EncodeDone("m1"));  // a Done is not an ack
+            if (mode == kTimeout) WaitCompanionClosed(fd);           // stays connected, silent
+        });
+        auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(
+                      std::chrono::steady_clock::now() - t0).count();
+        d.Join();
+        assert(r.mods.size() == 2);
+        if (mode == kTimeout) assert(ms >= 150 && ms < 1500);
+        assert(!Exists(env.state_dir + "/sentinel/com.a/m1"));
+        assert(!Exists(env.state_dir + "/sentinel/com.a/m2"));
+        assert(!Exists(env.state_dir + "/disabled"));
+        assert(ReadFile(env.state_dir + "/strikes/com.a") == "2\n");
+        assert(jobs == 0);
+        assert(k.calls.empty());
+        CloseAll(r.fds);
+        assert(FdCount() == before);
+    }
+}
+
+// (2) Ack, then no kDone for A, B, C (A first): only A is disabled; B and C never started.
+static void Hang_ThreeModules_OnlyFirstUnfinishedDisabled() {
+    KillRec k;
+    auto env = HangEnv(&k, getuid());
+    FakeDaemon d;
+    d.mods = {{"A", "l", ""}, {"B", "l", ""}, {"C", "l", ""}};
+    d.contents = {"1", "2", "3"};
+    env.connect_daemon = d.Hook();
+    RunHang(env, d, {}, true);
+    assert(k.calls.size() == 1 && k.calls[0].first == 5001 && k.calls[0].second == SIGKILL);
+    assert(Exists(env.state_dir + "/disabled/com.a/A"));
+    assert(!Exists(env.state_dir + "/disabled/com.a/B"));
+    assert(!Exists(env.state_dir + "/disabled/com.a/C"));
+    for (const char* id : {"A", "B", "C"}) assert(!Exists(env.state_dir + "/sentinel/com.a/" + id));
+}
+
+// Blame follows reply order, not id order: here the first module is "zb".
+static void Hang_FirstInReplyOrderBlamed_NotSmallestId() {
+    KillRec k;
+    auto env = HangEnv(&k, getuid());
+    FakeDaemon d;
+    d.mods = {{"done", "l", ""}, {"zb", "l", ""}, {"aa", "l", ""}};
+    d.contents = {"1", "2", "3"};
+    env.connect_daemon = d.Hook();
+    RunHang(env, d, {"done"}, true);
+    assert(k.calls.size() == 1);
+    assert(Exists(env.state_dir + "/disabled/com.a/zb"));
+    assert(!Exists(env.state_dir + "/disabled/com.a/aa"));
+    assert(!Exists(env.state_dir + "/disabled/com.a/done"));
+    assert(!Exists(env.state_dir + "/sentinel/com.a/aa"));
+}
+
+// (3) Leftovers [A, B] from a previous run, A first by recorded order: only A disabled.
+static void Leftover_OnlyFirstInReplyOrderDisabled() {
+    int before = FdCount();
+    auto env = TestEnv(NewStateDir());
+    MkdirP(env.state_dir + "/sentinel/com.a");
+    // Index order differs from id order on purpose: "zb" was sent first.
+    WriteFileT(env.state_dir + "/sentinel/com.a/zb", "424242 5 0\n");
+    WriteFileT(env.state_dir + "/sentinel/com.a/aa", "424242 5 1\n");
+    FakeDaemon d;
+    d.mods = {{"other", "l", ""}};
+    d.contents = {"X"};
+    env.connect_daemon = d.Hook();
+    auto r = RunApp(env, EncodeRequest(AppReq()), [](int fd, AppResult&) {
+        SendAck(fd);
+        SendAllT(fd, EncodeDone("other"));
+    });
+    d.Join();
+    assert(r.mods.size() == 1);
+    assert(Exists(env.state_dir + "/disabled/com.a/zb"));
+    assert(!Exists(env.state_dir + "/disabled/com.a/aa"));
+    assert(!Exists(env.state_dir + "/sentinel/com.a/zb"));
+    assert(!Exists(env.state_dir + "/sentinel/com.a/aa"));
+    CloseAll(r.fds);
+    assert(FdCount() == before);
+}
+
+// Old-format sentinels (no index) / unparsable order: fall back to the smallest id.
+static void Leftover_NoOrder_FallsBackToSmallestId() {
+    auto env = TestEnv(NewStateDir());
+    MkdirP(env.state_dir + "/sentinel/com.a");
+    // One run (pid 424242, written 5): old-format files without an index mixed with an indexed
+    // one => the order is incomplete, the smallest id is blamed.
+    WriteFileT(env.state_dir + "/sentinel/com.a/mb", "424242 5\n");
+    WriteFileT(env.state_dir + "/sentinel/com.a/ma", "424242 5\n");
+    WriteFileT(env.state_dir + "/sentinel/com.a/mc", "424242 5 0\n");
+    FakeDaemon d;
+    d.mods = {{"other", "l", ""}};
+    d.contents = {"X"};
+    env.connect_daemon = d.Hook();
+    auto r = RunApp(env, EncodeRequest(AppReq()), [](int fd, AppResult&) {
+        SendAck(fd);
+        SendAllT(fd, EncodeDone("other"));
+    });
+    d.Join();
+    assert(Exists(env.state_dir + "/disabled/com.a/ma"));
+    assert(!Exists(env.state_dir + "/disabled/com.a/mb"));
+    assert(!Exists(env.state_dir + "/disabled/com.a/mc"));
+    for (const char* id : {"ma", "mb", "mc"}) assert(!Exists(env.state_dir + "/sentinel/com.a/" + id));
+    CloseAll(r.fds);
+}
+
+// Leftovers of two different dead writers are two separate runs: each run's first one is blamed.
+static void Leftover_TwoWriters_EachRunsFirstBlamed() {
+    auto env = TestEnv(NewStateDir());
+    MkdirP(env.state_dir + "/sentinel/com.a");
+    WriteFileT(env.state_dir + "/sentinel/com.a/p1a", "111 5 0\n");
+    WriteFileT(env.state_dir + "/sentinel/com.a/p1b", "111 5 1\n");
+    WriteFileT(env.state_dir + "/sentinel/com.a/p2b", "222 6 1\n");
+    WriteFileT(env.state_dir + "/sentinel/com.a/p2c", "222 6 2\n");
+    FakeDaemon d;
+    d.mods = {{"other", "l", ""}};
+    d.contents = {"X"};
+    env.connect_daemon = d.Hook();
+    auto r = RunApp(env, EncodeRequest(AppReq()), [](int fd, AppResult&) {
+        SendAck(fd);
+        SendAllT(fd, EncodeDone("other"));
+    });
+    d.Join();
+    assert(Exists(env.state_dir + "/disabled/com.a/p1a"));
+    assert(!Exists(env.state_dir + "/disabled/com.a/p1b"));
+    assert(Exists(env.state_dir + "/disabled/com.a/p2b"));
+    assert(!Exists(env.state_dir + "/disabled/com.a/p2c"));
+    CloseAll(r.fds);
+}
+
+// Strike limit with modules still unfinished (sentinels of this pid): only the first is disabled.
+static void Strikes_Limit_OnlyFirstUnfinishedDisabled() {
+    std::string dir = NewStateDir();
+    MkdirP(dir + "/sentinel/com.a");
+    MkdirP(dir + "/strikes");
+    WriteFileT(dir + "/strikes/com.a", "2\n");
+    // A (index 0) finished its init: its sentinel is already gone.
+    WriteFileT(dir + "/sentinel/com.a/B", "4242 1000 1\n");
+    WriteFileT(dir + "/sentinel/com.a/C", "4242 1000 2\n");
+    FakeClock c;
+    auto env = WatchEnv(dir, &c, false);
+    WatchProcess(env, 4242, "com.a", {"A", "B", "C"}, c.t);
+    assert(!Exists(dir + "/disabled/com.a/A"));
+    assert(Exists(dir + "/disabled/com.a/B"));
+    assert(!Exists(dir + "/disabled/com.a/C"));
+    assert(!Exists(dir + "/sentinel/com.a/B"));
+    assert(!Exists(dir + "/sentinel/com.a/C"));
+    assert(!Exists(dir + "/strikes/com.a"));
+}
+
+// ---------- review fixes ----------
+
+static void ParseSentinel_Strict() {
+    pid_t p = 0;
+    int64_t ms = 0;
+    int idx = 7;
+    assert(ParseSentinel("12 34\n", &p, &ms, &idx) && p == 12 && ms == 34 && idx == -1);
+    assert(ParseSentinel("12 34 5\n", &p, &ms, &idx) && idx == 5);
+    assert(ParseSentinel("12 34 5", &p, &ms, &idx) && idx == 5);
+    for (const char* bad : {" 12 34\n", "+12 34\n", "12 +34\n", "12  34\n", "12 34 \n", "12 34 x\n",
+                            "12 34 +5\n", "12 -34\n", "12\t34\n", "12 34 5 6\n", "12 34\n\n", "0 34\n",
+                            "12", "", "a 34\n", "12 34 5x\n", "99999999999 1\n"})
+        assert(!ParseSentinel(bad, &p, &ms, &idx));
+}
+
+// (a) The app restarts before the dead process's watcher runs: the new connection's leftover pass
+// already blamed the first module and removed the sentinels. The old watcher then finds nothing
+// unfinished => no marker, strikes reset; never "disable every module", even on the third strike.
+static void Restart_BeforeWatcher_NoDisableAll() {
+    auto env = TestEnv(NewStateDir());
+    std::vector<std::function<void()>> jobs;
+    env.spawn_watcher = [&jobs](std::function<void()> j) { jobs.push_back(std::move(j)); };
+    MkdirP(env.state_dir + "/strikes");
+    WriteFileT(env.state_dir + "/strikes/com.a", "2\n");
+    {
+        FakeDaemon d;
+        d.mods = TwoMods();
+        d.contents = {"A", "B"};
+        env.connect_daemon = d.Hook();
+        auto r = RunApp(env, EncodeRequest(AppReq()), [](int fd, AppResult&) { SendAck(fd); });
+        d.Join();  // crashed in m1's init: no kDone at all
+        assert(r.mods.size() == 2);
+        CloseAll(r.fds);
+    }
+    assert(jobs.size() == 1);  // watcher of the dead process, not run yet
+    {
+        FakeDaemon d;
+        d.mods = TwoMods();
+        d.contents = {"A", "B"};
+        env.connect_daemon = d.Hook();
+        auto r = RunApp(env, EncodeRequest(AppReq()), [](int fd, AppResult&) {
+            SendAck(fd);
+            SendAllT(fd, EncodeDone("m2"));
+        });
+        d.Join();
+        assert(r.mods.size() == 1 && r.mods[0].id == "m2");
+        CloseAll(r.fds);
+    }
+    assert(Exists(env.state_dir + "/disabled/com.a/m1"));
+    jobs[0]();  // the first process's watcher finally sees the death (3rd strike)
+    assert(!Exists(env.state_dir + "/disabled/com.a/m2"));
+    assert(!Exists(env.state_dir + "/strikes/com.a"));
+    for (size_t i = 1; i < jobs.size(); ++i) jobs[i]();
+    assert(!Exists(env.state_dir + "/disabled/com.a/m2"));
+}
+
+// (c) The hung-init recovery SIGKILLs the app inside the watch window: that death is not a strike.
+static void Hang_KillInsideWindow_NoStrike() {
+    KillRec k;
+    auto env = HangEnv(&k, getuid());
+    auto dead = std::make_shared<std::atomic<bool>>(false);
+    env.pid_alive = [dead](pid_t p) { return p == 5001 && !dead->load(); };
+    env.kill_fn = [&k, dead](pid_t p, int sig) {
+        std::lock_guard<std::mutex> lk(k.mu);
+        k.calls.emplace_back(p, sig);
+        dead->store(true);
+        return 0;
+    };
+    std::vector<std::function<void()>> jobs;
+    env.spawn_watcher = [&jobs](std::function<void()> j) { jobs.push_back(std::move(j)); };
+    MkdirP(env.state_dir + "/strikes");
+    WriteFileT(env.state_dir + "/strikes/com.a", "1\n");
+    FakeDaemon d;
+    d.mods = TwoMods();
+    d.contents = {"A", "B"};
+    env.connect_daemon = d.Hook();
+    RunHang(env, d, {}, true);
+    assert(k.calls.size() == 1);
+    assert(Exists(env.state_dir + "/disabled/com.a/m1"));
+    assert(jobs.size() == 1);
+    jobs[0]();  // sees the killed pid dead well inside the 10 s window
+    assert(ReadFile(env.state_dir + "/strikes/com.a") == "1\n");  // untouched: no strike
+    assert(!Exists(env.state_dir + "/disabled/com.a/m2"));
+}
+
+// (d) Pid reuse: two dead runs with the same pid but different written_ms are separate runs.
+static void Leftover_SamePidDifferentRuns_EachBlamed() {
+    auto env = TestEnv(NewStateDir());
+    MkdirP(env.state_dir + "/sentinel/com.a");
+    WriteFileT(env.state_dir + "/sentinel/com.a/r1a", "111 5 0\n");
+    WriteFileT(env.state_dir + "/sentinel/com.a/r1b", "111 5 1\n");
+    WriteFileT(env.state_dir + "/sentinel/com.a/r2b", "111 9 1\n");
+    WriteFileT(env.state_dir + "/sentinel/com.a/r2c", "111 9 2\n");
+    FakeDaemon d;
+    d.mods = {{"other", "l", ""}};
+    d.contents = {"X"};
+    env.connect_daemon = d.Hook();
+    auto r = RunApp(env, EncodeRequest(AppReq()), [](int fd, AppResult&) {
+        SendAck(fd);
+        SendAllT(fd, EncodeDone("other"));
+    });
+    d.Join();
+    assert(Exists(env.state_dir + "/disabled/com.a/r1a"));
+    assert(!Exists(env.state_dir + "/disabled/com.a/r1b"));
+    assert(Exists(env.state_dir + "/disabled/com.a/r2b"));
+    assert(!Exists(env.state_dir + "/disabled/com.a/r2c"));
+    CloseAll(r.fds);
+}
+
+// One connection's sentinels share one written_ms even when the wall clock ticks while writing.
+static void Sentinel_OneTimestampPerConnection() {
+    auto env = TestEnv(NewStateDir());
+    auto t = std::make_shared<std::atomic<int64_t>>(1000000);
+    env.now_ms = [t] { return t->fetch_add(7); };
+    FakeDaemon d;
+    d.mods = TwoMods();
+    d.contents = {"A", "B"};
+    env.connect_daemon = d.Hook();
+    std::string a, b;
+    auto r = RunApp(env, EncodeRequest(AppReq()), [&](int, AppResult&) {
+        a = ReadFile(env.state_dir + "/sentinel/com.a/m1");
+        b = ReadFile(env.state_dir + "/sentinel/com.a/m2");
+    });
+    d.Join();
+    assert(a.substr(0, a.rfind(' ')) == b.substr(0, b.rfind(' ')));
+    CloseAll(r.fds);
+}
+
 #define RUN(t) (fprintf(stderr, "  %s\n", #t), t())
 
 int main() {
@@ -1386,7 +1757,8 @@ int main() {
     RUN(PathTraversalId_Skipped);
     RUN(NativeIds_ColonAccepted_SlashRejected);
     RUN(SafeComponent_Cases);
-    RUN(Strikes_ThreeEarlyDeaths_DisableAll);
+    RUN(Strikes_ThreeEarlyDeaths_FirstUnfinishedDisabled);
+    RUN(Strikes_AllFinished_NoStrikeNoDisable);
     RUN(Strikes_Survive10s_ClearsStrikes);
     RUN(Strikes_DeathAfterWindow_NotAStrike);
     RUN(Watcher_Bounded_WhenClockStuck);
@@ -1410,8 +1782,21 @@ int main() {
     RUN(OnModuleConnected_ReturnsImmediately_WhileHandlerBlocks);
     RUN(OnModuleConnected_OverCap_NoThreadSpawned);
     RUN(OnModuleConnected_SpawnFails_EmptyReplyAndFdClosed);
+    RUN(OnModuleConnected_ProviderClosesFdAfterReturn_HandlerStillServes);
     RUN(SlotReleasedWhenAsyncHandlerFinishes);
     RUN(DaemonBudget_SharedByConnectAndExchange);
+    RUN(Ack_Missing_ClearsSentinels_NoMarkerNoStrikeNoWatcher);
+    RUN(Hang_ThreeModules_OnlyFirstUnfinishedDisabled);
+    RUN(Hang_FirstInReplyOrderBlamed_NotSmallestId);
+    RUN(Leftover_OnlyFirstInReplyOrderDisabled);
+    RUN(Leftover_NoOrder_FallsBackToSmallestId);
+    RUN(Leftover_TwoWriters_EachRunsFirstBlamed);
+    RUN(Strikes_Limit_OnlyFirstUnfinishedDisabled);
+    RUN(ParseSentinel_Strict);
+    RUN(Restart_BeforeWatcher_NoDisableAll);
+    RUN(Hang_KillInsideWindow_NoStrike);
+    RUN(Leftover_SamePidDifferentRuns_EachBlamed);
+    RUN(Sentinel_OneTimestampPerConnection);
 
     std::string cmd = "rm -rf '" + g_root + "'";
     (void)system(cmd.c_str());

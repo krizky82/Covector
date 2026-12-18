@@ -120,4 +120,11 @@ bool DecodeDone(const uint8_t* data, size_t len, std::string* module_id) {
     return true;
 }
 
+std::vector<uint8_t> EncodeAck() { return Frame(MsgType::kAck, {}); }
+
+bool DecodeAck(const uint8_t* data, size_t len) {
+    Cursor c;
+    return len == 12 && OpenFrame(data, len, MsgType::kAck, &c) && c.n == 0;
+}
+
 }  // namespace vector::hyos
