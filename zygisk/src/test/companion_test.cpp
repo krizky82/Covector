@@ -754,6 +754,39 @@ static void Strikes_ThreeEarlyDeaths_FirstUnfinishedDisabled() {
     assert(!Exists(strikes));
 }
 
+// With a wait_exit hook the watcher waits ONCE for the whole window (no per-step polling), and an
+// early exit still counts as a strike.
+static void Watch_WaitExit_SingleWaitForWindow() {
+    std::string dir = NewStateDir();
+    MkdirP(dir + "/sentinel/com.a");
+    WriteFileT(dir + "/sentinel/com.a/m1", "4242 1000 0\n");
+    FakeClock c;
+    auto env = WatchEnv(dir, &c, false);  // pid is dead when checked
+    int waits = 0;
+    int asked = 0;
+    env.wait_exit = [&](pid_t, int ms) {
+        ++waits;
+        asked = ms;
+        c.t += 2000;  // the process died 2 s into the window
+    };
+    WatchProcess(env, 4242, "com.a", {"m1"}, c.t);
+    assert(waits == 1 && c.sleeps == 0);
+    assert(asked == env.watch_window_ms);
+    assert(ReadFile(dir + "/strikes/com.a") == "1\n");
+
+    // A process that outlives the window: one wait, the strike counter is cleared.
+    FakeClock c2;
+    auto env2 = WatchEnv(dir, &c2, true);
+    int waits2 = 0;
+    env2.wait_exit = [&](pid_t, int ms) {
+        ++waits2;
+        c2.t += ms;
+    };
+    WatchProcess(env2, 4242, "com.a", {"m1"}, c2.t);
+    assert(waits2 == 1 && c2.sleeps == 0);
+    assert(!Exists(dir + "/strikes/com.a"));
+}
+
 // Every module finished init (no sentinel of the pid left), then the app died early three times:
 // nobody can be blamed => no strike is counted, nothing is ever disabled (never "disable all").
 static void Strikes_AllFinished_NoStrikeNoDisable() {
@@ -1759,6 +1792,7 @@ int main() {
     RUN(SafeComponent_Cases);
     RUN(Strikes_ThreeEarlyDeaths_FirstUnfinishedDisabled);
     RUN(Strikes_AllFinished_NoStrikeNoDisable);
+    RUN(Watch_WaitExit_SingleWaitForWindow);
     RUN(Strikes_Survive10s_ClearsStrikes);
     RUN(Strikes_DeathAfterWindow_NotAStrike);
     RUN(Watcher_Bounded_WhenClockStuck);

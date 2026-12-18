@@ -41,6 +41,9 @@ struct CompanionEnv {
     std::function<bool(pid_t)> pid_alive;
     // Sleep used by the crash watcher.
     std::function<void(int ms)> sleep_ms;
+    // Optional: blocks until `pid` exits or `ms` elapsed, whichever is first (the default uses a
+    // pidfd, so the watcher wakes once). Empty: the watcher polls pid_alive every watch_step_ms.
+    std::function<void(pid_t pid, int ms)> wait_exit;
     // Test-only: replaces SO_PEERCRED. Return false to simulate a failure.
     std::function<bool(int fd, uid_t* uid, pid_t* pid)> peer_cred_override;
     // Runs a crash-watcher job. Default (empty): a detached std::thread. Tests can capture the job

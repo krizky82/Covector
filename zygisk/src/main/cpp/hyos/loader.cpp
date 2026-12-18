@@ -232,7 +232,7 @@ int CopyToAppMemfd(int src, const ModuleEntry& m, const LoaderEnv& env) {
         Logf(kLogWarn, "module %s: memfd_create failed (errno %d)", m.id.c_str(), errno);
         return -1;
     }
-    std::vector<char> buf(64 * 1024);
+    std::vector<char> buf(256 * 1024);
     size_t total = 0;
     for (;;) {
         ssize_t r = rd(src, buf.data(), buf.size());

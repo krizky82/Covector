@@ -1,6 +1,7 @@
 package org.matrix.vector.daemon.data
 
 import android.os.Build
+import android.os.ParcelFileDescriptor
 import android.system.Os
 import android.system.OsConstants
 import android.util.Log
@@ -16,6 +17,9 @@ private const val TAG = "VectorHyosModules"
 
 /** A native_init list larger than this is ignored. */
 private const val MAX_LIST_BYTES = 64 * 1024
+
+/** Total size of the library memfds the daemon keeps for reuse. */
+private const val LIB_CACHE_BYTES = 32L * 1024 * 1024
 
 /** A module library larger than this is refused rather than copied into memory. */
 private const val MAX_LIB_BYTES = 64L * 1024 * 1024
@@ -71,8 +75,9 @@ object HyosModules {
   }
 
   /** The libraries' ABIs, best first. hyos_spawner apps are 64-bit; 32-bit is a fallback only. */
-  private val abis: List<String>
-    get() = Build.SUPPORTED_64_BIT_ABIS.toList().ifEmpty { Build.SUPPORTED_32_BIT_ABIS.toList() }
+  private val abis: List<String> by lazy {
+    Build.SUPPORTED_64_BIT_ABIS.toList().ifEmpty { Build.SUPPORTED_32_BIT_ABIS.toList() }
+  }
 
   private val LIST_ENTRIES = listOf("META-INF/xposed/native_init.list", "assets/native_init")
 
@@ -92,6 +97,56 @@ object HyosModules {
     }
   }
 
+  /** An APK's identity for caching: any update changes its size or modification time. */
+  private data class ApkKey(val path: String, val size: Long, val mtime: Long)
+
+  private data class LibKey(val apk: ApkKey, val entry: String)
+
+  private fun apkKeyOf(path: String): ApkKey? {
+    val f = File(path)
+    return if (f.isFile) ApkKey(path, f.length(), f.lastModified()) else null
+  }
+
+  private val cacheLock = Any()
+
+  /** Parsed native_init lists per APK version: (libName to zip entry) pairs, possibly empty. */
+  private val listCache = HyosLru<ApkKey, List<Pair<String, String>>>(maxEntries = 64, maxWeight = 64)
+
+  /** Sealed read-only-after-fill memfds per library version; closed when evicted. */
+  private val libCache =
+      HyosLru<LibKey, ParcelFileDescriptor>(
+          maxEntries = 16,
+          maxWeight = LIB_CACHE_BYTES,
+          onRemove = { _, pfd -> runCatching { pfd.close() } })
+
+  /** Reads the lists of [apk] and caches the outcome; null on a read failure (not cached). */
+  private fun parseLibs(modulePkg: String, apk: String, key: ApkKey): List<Pair<String, String>>? {
+    val libs =
+        runCatching {
+              ZipFile(File(apk)).use { zip ->
+                val modern = readList(zip, LIST_ENTRIES[0])
+                val legacy = readList(zip, LIST_ENTRIES[1])
+                HyosSelection.nativeLibs(modern, legacy).mapNotNull { lib ->
+                  val entry =
+                      HyosSelection.libEntryFor(abis, lib) { zip.getEntry(it)?.isDirectory == false }
+                  if (entry == null) {
+                    Log.w(TAG, "$modulePkg lists $lib but has none for $abis")
+                    null
+                  } else {
+                    lib to entry
+                  }
+                }
+              }
+            }
+            .onFailure { Log.w(TAG, "Cannot read $apk of $modulePkg", it) }
+            .getOrNull() ?: return null
+    synchronized(cacheLock) {
+      listCache.removeWhere { it.path == apk } // an older version of the same file
+      listCache.put(key, libs, 1)
+    }
+    return libs
+  }
+
   private fun resolve(row: HyosScopeRow, userId: Int): List<HyosModule> {
     // The path in the row is what was last recorded and may be stale after an update, so the
     // package manager's current answer goes first and the row is the fallback.
@@ -107,66 +162,95 @@ object HyosModules {
             listOf(info?.sourceDir) + info?.splitSourceDirs.orEmpty(), row.apkPath)
 
     for (apk in candidates) {
-      val mods =
-          runCatching {
-                ZipFile(File(apk)).use { zip ->
-                  val modern = readList(zip, LIST_ENTRIES[0])
-                  val legacy = readList(zip, LIST_ENTRIES[1])
-                  val libs = HyosSelection.nativeLibs(modern, legacy)
-                  libs.mapNotNull { lib ->
-                    val entry =
-                        HyosSelection.libEntryFor(abis, lib) { zip.getEntry(it)?.isDirectory == false }
-                    if (entry == null) {
-                      Log.w(TAG, "${row.modulePkg} lists $lib but has none for $abis")
-                      null
-                    } else {
-                      HyosModule("${row.modulePkg}:$lib", row.modulePkg, apk, entry, lib, "")
-                    }
-                  }
-                }
-              }
-              .onFailure { Log.w(TAG, "Cannot read $apk of ${row.modulePkg}", it) }
-              .getOrNull()
-      if (!mods.isNullOrEmpty()) return mods
+      val key = apkKeyOf(apk) ?: continue
+      val libs = synchronized(cacheLock) { listCache.get(key) } ?: parseLibs(row.modulePkg, apk, key)
+      if (!libs.isNullOrEmpty()) {
+        return libs.map { (lib, entry) ->
+          HyosModule("${row.modulePkg}:$lib", row.modulePkg, apk, entry, lib, "")
+        }
+      }
     }
     return emptyList()
   }
 
   /**
-   * Copies [module]'s library out of its APK into an anonymous memfd and returns it (O_CLOEXEC,
-   * offset irrelevant: the loader maps it with ANDROID_DLEXT_USE_LIBRARY_FD). The caller owns the
-   * descriptor and closes it once sent. Null on any failure, or below Android 11 where memfd is not
-   * available to Java (HyperOS needs a far newer release anyway).
+   * A descriptor for [module]'s library (O_CLOEXEC; the loader maps it with
+   * ANDROID_DLEXT_USE_LIBRARY_FD). The caller owns it and closes it once sent. Null on any failure,
+   * or below Android 11 where memfd is not available to Java.
+   *
+   * The library is extracted once per APK version into a sealed memfd (no further writes, resizes
+   * or growth are possible) and every caller gets its own read-only open of it, so clients share
+   * the pages but neither the file offset nor any way to modify them. If that path fails, the
+   * library is extracted fresh for this one caller.
    */
   fun openLibrary(module: HyosModule): FileDescriptor? {
     if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return null
-    return runCatching {
-          ZipFile(File(module.apkPath)).use { zip ->
-            val entry = zip.getEntry(module.libEntry) ?: throw IOException("${module.libEntry} gone")
-            if (entry.size > MAX_LIB_BYTES) throw IOException("${module.libEntry} too large")
-            val fd = Os.memfd_create("vxh:${module.id}".take(200), OsConstants.MFD_CLOEXEC)
-            try {
-              var total = 0L
-              val buf = ByteArray(64 * 1024)
-              zip.getInputStream(entry).use { input ->
-                while (true) {
-                  val n = input.read(buf)
-                  if (n < 0) break
-                  total += n
-                  if (total > MAX_LIB_BYTES) throw IOException("${module.libEntry} too large")
-                  var off = 0
-                  while (off < n) off += Os.write(fd, buf, off, n - off)
-                }
-              }
-              if (total == 0L) throw IOException("${module.libEntry} is empty")
-              fd
-            } catch (t: Throwable) {
-              runCatching { Os.close(fd) }
-              throw t
-            }
-          }
-        }
+    val key = apkKeyOf(module.apkPath)?.let { LibKey(it, module.libEntry) }
+    if (key != null) {
+      runCatching { openCached(module, key) }
+          .onFailure { Log.w(TAG, "Library cache unavailable for ${module.id}", it) }
+          .getOrNull()
+          ?.let { return it }
+    }
+    return runCatching { extract(module, sealable = false) }
         .onFailure { Log.w(TAG, "Cannot extract the library of ${module.id}", it) }
         .getOrNull()
   }
+
+  private fun openCached(module: HyosModule, key: LibKey): FileDescriptor? =
+      synchronized(cacheLock) {
+        var pfd = libCache.get(key)
+        if (pfd == null) {
+          val fd = extract(module, sealable = true)
+          val owned = ParcelFileDescriptor.dup(fd)
+          runCatching { Os.close(fd) }
+          val size = runCatching { Os.fstat(owned.fileDescriptor).st_size }.getOrDefault(Long.MAX_VALUE)
+          libCache.removeWhere { it.apk.path == key.apk.path && it.apk != key.apk } // stale versions
+          if (!libCache.put(key, owned, size)) {
+            owned.close()
+            return@synchronized null // larger than the cache budget
+          }
+          pfd = owned
+        }
+        // A new open file description of the same memfd: own offset, read-only.
+        Os.open("/proc/self/fd/${pfd.fd}", OsConstants.O_RDONLY or OsConstants.O_CLOEXEC, 0)
+      }
+
+  private const val MFD_ALLOW_SEALING = 2 // not in OsConstants
+  private const val F_ADD_SEALS = 1033 // F_LINUX_SPECIFIC_BASE + 9
+  private const val SEALS = 0x1 or 0x2 or 0x4 or 0x8 // SEAL | SHRINK | GROW | WRITE
+
+  /** Copies [module]'s library out of its APK into a new memfd, sealed when [sealable]. */
+  private fun extract(module: HyosModule, sealable: Boolean): FileDescriptor =
+      ZipFile(File(module.apkPath)).use { zip ->
+        val entry = zip.getEntry(module.libEntry) ?: throw IOException("${module.libEntry} gone")
+        if (entry.size > MAX_LIB_BYTES) throw IOException("${module.libEntry} too large")
+        val flags = OsConstants.MFD_CLOEXEC or (if (sealable) MFD_ALLOW_SEALING else 0)
+        val fd = Os.memfd_create("vxh:${module.id}".take(200), flags)
+        try {
+          if (entry.size > 0) Os.ftruncate(fd, entry.size) // allocate once instead of regrowing
+          var total = 0L
+          val buf = ByteArray(256 * 1024)
+          zip.getInputStream(entry).use { input ->
+            while (true) {
+              val n = input.read(buf)
+              if (n < 0) break
+              total += n
+              if (total > MAX_LIB_BYTES) throw IOException("${module.libEntry} too large")
+              var off = 0
+              while (off < n) {
+                // Positional so the preallocated size is kept and a retry cannot append.
+                off += Os.pwrite(fd, buf, off, n - off, total - n + off)
+              }
+            }
+          }
+          if (total == 0L) throw IOException("${module.libEntry} is empty")
+          if (entry.size >= 0 && total != entry.size) throw IOException("${module.libEntry} truncated")
+          if (sealable) Os.fcntlInt(fd, F_ADD_SEALS, SEALS)
+          fd
+        } catch (t: Throwable) {
+          runCatching { Os.close(fd) }
+          throw t
+        }
+      }
 }

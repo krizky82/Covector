@@ -25,6 +25,7 @@
 #include <algorithm>
 #include <memory>
 #include <mutex>
+#include <unordered_set>
 #include <vector>
 
 #include "zn_entry.h"
@@ -92,13 +93,11 @@ Watch g_watch = Watch::kIdle;
 // when deciding to deliver), so replay and live notification never deliver the same handle twice.
 struct CbEntry {
     NativeOnModuleLoaded cb;
-    std::vector<void*> delivered;
+    std::unordered_set<void*> delivered;
 };
 
 bool MarkDelivered(CbEntry& e, void* h) {  // caller holds g_mu
-    if (std::find(e.delivered.begin(), e.delivered.end(), h) != e.delivered.end()) return false;
-    e.delivered.push_back(h);
-    return true;
+    return e.delivered.insert(h).second;
 }
 
 void SafeCall(NativeOnModuleLoaded cb, const char* name, void* h) {
@@ -109,6 +108,9 @@ void SafeCall(NativeOnModuleLoaded cb, const char* name, void* h) {
     }
 }
 std::vector<std::shared_ptr<CbEntry>> g_callbacks;
+// True once a callback is registered: lets the dlopen hooks skip the mutex and the vector copy
+// (every dlopen in the process passes through them) while nobody listens.
+std::atomic<bool> g_has_callbacks{false};
 // Module libs registered through HostAddCallback(cb, self_name, self_handle), for later replays.
 std::vector<LoadedLib> g_module_names;
 std::vector<void*> g_module_handles;
@@ -256,7 +258,7 @@ void HostInstallLoaderHooks() {
 }
 
 void HostNotifyLoaded(const char* name, void* handle) {
-    if (!name) return;
+    if (!name || !g_has_callbacks.load(std::memory_order_acquire)) return;
     try {
         std::vector<std::shared_ptr<CbEntry>> cbs;
         {
@@ -290,6 +292,7 @@ void HostAddCallback(NativeOnModuleLoaded cb, const char* self_name, void* self_
                 deliver_self = MarkDelivered(*entry, self_handle);
             }
             g_callbacks.push_back(entry);
+            g_has_callbacks.store(true, std::memory_order_release);
             noload = g_env.noload_fn;
         }
         if (deliver_self) SafeCall(cb, self_name, self_handle);  // outside g_mu
@@ -318,6 +321,7 @@ void HostResetForTest() {
     g_env = HostEnv{};
     g_watch = Watch::kIdle;
     g_callbacks.clear();
+    g_has_callbacks.store(false);
     g_module_names.clear();
     g_module_handles.clear();
     g_orig_dlopen = nullptr;

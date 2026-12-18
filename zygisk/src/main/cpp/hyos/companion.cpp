@@ -74,6 +74,7 @@
 #include <poll.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
+#include <sys/syscall.h>
 #include <sys/un.h>
 #include <sys/xattr.h>
 #include <unistd.h>
@@ -855,6 +856,21 @@ CompanionEnv DefaultEnv() {
     e.pid_uid_fn = &DefaultPidUid;
     e.kill_fn = [](pid_t pid, int sig) { return ::kill(pid, sig); };
     e.sleep_ms = [](int ms) { std::this_thread::sleep_for(std::chrono::milliseconds(ms)); };
+    e.wait_exit = [](pid_t pid, int ms) {
+        // pidfd_open (Linux 5.3+) becomes readable when the process exits. Without it: plain sleep,
+        // capped so the watcher still re-checks the pid about once a second.
+        int pfd = static_cast<int>(syscall(__NR_pidfd_open, pid, 0));
+        if (pfd < 0) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(ms < 1000 ? ms : 1000));
+            return;
+        }
+        pollfd p{pfd, POLLIN, 0};
+        int r;
+        do {
+            r = poll(&p, 1, ms);
+        } while (r < 0 && errno == EINTR);
+        close(pfd);
+    };
     return e;
 }
 
@@ -866,7 +882,12 @@ void WatchProcess(const CompanionEnv& env, pid_t pid, const std::string& package
     if (steps < 1) steps = 1;
     if (steps > 600) steps = 600;
     for (int i = 0; i < steps; ++i) {
-        env.sleep_ms(step);
+        if (env.wait_exit) {
+            int64_t left = env.watch_window_ms - (Mono(env) - reply_sent_mono_ms);
+            env.wait_exit(pid, static_cast<int>(left > 1 ? left : 1));
+        } else {
+            env.sleep_ms(step);
+        }
         int64_t elapsed = Mono(env) - reply_sent_mono_ms;
         bool alive = env.pid_alive(pid);
         if (!alive) {
