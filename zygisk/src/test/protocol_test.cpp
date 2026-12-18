@@ -22,7 +22,7 @@ static void TPutStr(std::vector<uint8_t>& v, const std::string& s) {
 // Build a framed message from a raw payload.
 static std::vector<uint8_t> TFrame(uint32_t type, const std::vector<uint8_t>& payload) {
     std::vector<uint8_t> m;
-    TPutU32(m, 0x31485856u);
+    TPutU32(m, 0x32485856u);
     TPutU32(m, type);
     TPutU32(m, static_cast<uint32_t>(payload.size()));
     m.insert(m.end(), payload.begin(), payload.end());
@@ -39,7 +39,7 @@ static void Request_RoundTrip() {
 static void Request_ExactBytes() {
     Request r{10143, "com.a", "com.a:r"};
     auto b = EncodeRequest(r);
-    const uint8_t exp[] = {'V', 'X', 'H', '1', 1, 0, 0, 0, 24, 0, 0, 0,
+    const uint8_t exp[] = {'V', 'X', 'H', '2', 1, 0, 0, 0, 24, 0, 0, 0,
                            0x9F, 0x27, 0, 0, 5, 0, 0, 0, 'c', 'o', 'm', '.', 'a',
                            7, 0, 0, 0, 'c', 'o', 'm', '.', 'a', ':', 'r'};
     assert(b.size() == sizeof(exp));
@@ -53,6 +53,47 @@ static void Reply_RoundTrip() {
     assert(out.size() == 2);
     assert(out[0].id == "m1" && out[0].lib_name == "libm1.so" && out[0].config == "{\"a\":1}");
     assert(out[1].id == "m2" && out[1].lib_name == "libm2.so" && out[1].config.empty());
+}
+static void Reply_OffsetAndSize_RoundTripAndExactBytes() {
+    ModuleEntry e;
+    e.id = "m";
+    e.lib_name = "l.so";
+    e.config = "";
+    e.lib_offset = 0x1122334455ULL;
+    e.lib_size = 0x0A0B0C0DULL;
+    auto b = EncodeReply({e});
+    std::vector<ModuleEntry> out;
+    assert(DecodeReply(b.data(), b.size(), &out));
+    assert(out.size() == 1 && out[0].lib_offset == 0x1122334455ULL && out[0].lib_size == 0x0A0B0C0DULL);
+    // Little-endian u64s sit at the end of the payload: offset then size.
+    size_t n = b.size();
+    const uint8_t off_exp[8] = {0x55, 0x44, 0x33, 0x22, 0x11, 0, 0, 0};
+    const uint8_t size_exp[8] = {0x0D, 0x0C, 0x0B, 0x0A, 0, 0, 0, 0};
+    for (int i = 0; i < 8; ++i) assert(b[n - 16 + i] == off_exp[i] && b[n - 8 + i] == size_exp[i]);
+}
+static void DecodeReply_OffsetWithoutSize_False() {
+    for (int which = 0; which < 2; ++which) {
+        std::vector<uint8_t> p;
+        TPutU32(p, 1);
+        TPutStr(p, "m");
+        TPutStr(p, "l.so");
+        TPutStr(p, "");
+        for (int i = 0; i < 8; ++i) p.push_back(which == 0 && i == 0 ? 1 : 0);  // offset
+        for (int i = 0; i < 8; ++i) p.push_back(which == 1 && i == 0 ? 1 : 0);  // size
+        auto b = TFrame(2, p);
+        std::vector<ModuleEntry> out;
+        assert(!DecodeReply(b.data(), b.size(), &out));
+    }
+}
+static void DecodeReply_OldFormatWithoutU64s_False() {
+    std::vector<uint8_t> p;
+    TPutU32(p, 1);
+    TPutStr(p, "m");
+    TPutStr(p, "l.so");
+    TPutStr(p, "");
+    auto b = TFrame(2, p);
+    std::vector<ModuleEntry> out;
+    assert(!DecodeReply(b.data(), b.size(), &out));
 }
 static void Reply_Empty_RoundTrip() {
     auto b = EncodeReply({});
@@ -212,6 +253,9 @@ int main() {
     Request_ExactBytes();
     Reply_RoundTrip();
     Reply_Empty_RoundTrip();
+    Reply_OffsetAndSize_RoundTripAndExactBytes();
+    DecodeReply_OffsetWithoutSize_False();
+    DecodeReply_OldFormatWithoutU64s_False();
     DecodeReply_CountOverMax_False();
     DecodeReply_StringLenOverMax_False();
     DecodeReply_Truncated_False();

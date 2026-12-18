@@ -1,0 +1,20 @@
+[package]
+name = "vector_hyos_companion"
+version = "0.1.0"
+edition = "2021"
+publish = false
+description = "Root companion of the Vector HyperOS runtime (Zygisk Next companion module)"
+
+[lib]
+# staticlib: linked into libzygisk.so (which exports zn_companion_module); rlib: host tests.
+crate-type = ["staticlib", "rlib"]
+
+[dependencies]
+libc = "0.2"
+
+[profile.release]
+opt-level = "s"
+lto = true
+codegen-units = 1
+# panic stays "unwind": every FFI entry point and every thread body catches panics, so a bug in one
+# connection cannot take the provider's companion process down.

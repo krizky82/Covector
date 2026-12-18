@@ -9,6 +9,9 @@ namespace {
 void PutU32(std::vector<uint8_t>& v, uint32_t x) {
     for (int i = 0; i < 4; ++i) v.push_back(static_cast<uint8_t>(x >> (8 * i)));
 }
+void PutU64(std::vector<uint8_t>& v, uint64_t x) {
+    for (int i = 0; i < 8; ++i) v.push_back(static_cast<uint8_t>(x >> (8 * i)));
+}
 bool PutStr(std::vector<uint8_t>& v, const std::string& s) {
     if (s.size() > kMaxStr) return false;
     PutU32(v, static_cast<uint32_t>(s.size()));
@@ -37,6 +40,15 @@ struct Cursor {
                static_cast<uint32_t>(p[2]) << 16 | static_cast<uint32_t>(p[3]) << 24;
         p += 4;
         n -= 4;
+        return true;
+    }
+    bool U64(uint64_t* out) {
+        if (n < 8) return false;
+        uint64_t x = 0;
+        for (int i = 0; i < 8; ++i) x |= static_cast<uint64_t>(p[i]) << (8 * i);
+        *out = x;
+        p += 8;
+        n -= 8;
         return true;
     }
     bool Str(std::string* out) {
@@ -84,6 +96,8 @@ std::vector<uint8_t> EncodeReply(const std::vector<ModuleEntry>& mods) {
     PutU32(p, static_cast<uint32_t>(mods.size()));
     for (const auto& m : mods) {
         if (!PutStr(p, m.id) || !PutStr(p, m.lib_name) || !PutStr(p, m.config)) return {};
+        PutU64(p, m.lib_offset);
+        PutU64(p, m.lib_size);
     }
     return Frame(MsgType::kReply, p);
 }
@@ -98,6 +112,9 @@ bool DecodeReply(const uint8_t* data, size_t len, std::vector<ModuleEntry>* out)
     for (uint32_t i = 0; i < count; ++i) {
         ModuleEntry m;
         if (!c.Str(&m.id) || !c.Str(&m.lib_name) || !c.Str(&m.config)) return false;
+        if (!c.U64(&m.lib_offset) || !c.U64(&m.lib_size)) return false;
+        // Both or neither: an offset without a size (or the reverse) cannot describe an entry.
+        if ((m.lib_offset == 0) != (m.lib_size == 0)) return false;
         v.push_back(std::move(m));
     }
     if (c.n != 0) return false;

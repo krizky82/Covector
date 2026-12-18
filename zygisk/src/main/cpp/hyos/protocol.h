@@ -1,7 +1,10 @@
 #pragma once
 // HyperOS runtime wire protocol (pure logic, host-testable).
-// Little-endian: u32 magic 'VXH1', u32 msg_type, u32 payload_len, payload.
+// Little-endian: u32 magic 'VXH2', u32 msg_type, u32 payload_len, payload.
 // Strings are u32 len + bytes. Fds travel out-of-band (SCM_RIGHTS), one per ModuleEntry.
+// ModuleEntry = id, lib_name, config, u64 lib_offset, u64 lib_size. lib_offset == 0: the fd IS the
+// library (a memfd copy). lib_offset > 0: the fd is the module's APK and the library is the stored
+// (uncompressed, page-aligned) zip entry at [lib_offset, lib_offset + lib_size).
 #include <cstddef>
 #include <cstdint>
 #include <string>
@@ -16,7 +19,7 @@ namespace vector::hyos {
 
 inline constexpr const char* kDaemonSocketPath = "/data/adb/vector/hyos/hyos.sock";
 
-inline constexpr uint32_t kMagic = 0x31485856u;  // "VXH1" little-endian
+inline constexpr uint32_t kMagic = 0x32485856u;  // "VXH2" little-endian
 inline constexpr uint32_t kMaxModules = 16;
 inline constexpr uint32_t kMaxStr = 4096;
 inline constexpr uint32_t kMaxMsg = 262144;
@@ -35,6 +38,8 @@ struct ModuleEntry {
     std::string id;
     std::string lib_name;
     std::string config;
+    uint64_t lib_offset = 0;
+    uint64_t lib_size = 0;
 };
 
 std::vector<uint8_t> EncodeRequest(const Request& r);

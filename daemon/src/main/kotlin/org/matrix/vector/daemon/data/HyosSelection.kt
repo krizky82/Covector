@@ -18,6 +18,12 @@ data class HyosModule(
     /** The library's basename, sent as `lib_name`. */
     val libName: String,
     val config: String,
+    /**
+     * Where the library sits inside [apkPath] when it is stored uncompressed and aligned (so the
+     * linker can map it in place), else 0/0. Set on the served copy to what was actually sent.
+     */
+    val libOffset: Long = 0,
+    val libSize: Long = 0,
 )
 
 /** One `modules` x `scope` row, as read from the database. */
@@ -31,7 +37,7 @@ data class HyosScopeRow(
 
 object HyosSelection {
   /** The framework's own row in `modules`, never a module. */
-  private const val SELF = "lspd"
+  const val SELF = "lspd"
 
   /**
    * The rows that make a module load into ([pkg], [userId]): enabled, and a scope row naming
@@ -89,7 +95,7 @@ object HyosSelection {
   fun cap(mods: List<HyosModule>): List<HyosModule> = mods.take(HyosProtocol.MAX_MODULES)
 
   fun toEntries(mods: List<HyosModule>): List<HyosProtocol.ModuleEntry> =
-      mods.map { HyosProtocol.ModuleEntry(it.id, it.libName, it.config) }
+      mods.map { HyosProtocol.ModuleEntry(it.id, it.libName, it.config, it.libOffset, it.libSize) }
 }
 
 /**

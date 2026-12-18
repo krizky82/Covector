@@ -49,10 +49,14 @@ void Logf(int prio, const char* fmt, ...) {
 }
 
 #if defined(__ANDROID__) && !defined(VECTOR_HOST_TEST)
-void* DefaultDlopenFd(const char* name, int fd) {
+void* DefaultDlopenFd(const char* name, int fd, uint64_t offset) {
     android_dlextinfo info{};
     info.flags = ANDROID_DLEXT_USE_LIBRARY_FD;
     info.library_fd = fd;
+    if (offset > 0) {
+        info.flags |= ANDROID_DLEXT_USE_LIBRARY_FD_OFFSET;
+        info.library_fd_offset = static_cast<off64_t>(offset);
+    }
     void* h = android_dlopen_ext(name, RTLD_NOW, &info);
     if (!h) {
         const char* e = dlerror();
@@ -62,7 +66,7 @@ void* DefaultDlopenFd(const char* name, int fd) {
 }
 void* DefaultDlsym(void* h, const char* sym) { return dlsym(h, sym); }
 #else
-void* (*const DefaultDlopenFd)(const char*, int) = nullptr;
+void* (*const DefaultDlopenFd)(const char*, int, uint64_t) = nullptr;
 void* (*const DefaultDlsym)(void*, const char*) = nullptr;
 #endif
 
@@ -218,12 +222,17 @@ int CopyToAppMemfd(int src, const ModuleEntry& m, const LoaderEnv& env) {
         Logf(kLogWarn, "module %s: lib fd is not a regular file; no copy", m.id.c_str());
         return -1;
     }
-    if (st.st_size < 0 || static_cast<uint64_t>(st.st_size) > env.max_copy_bytes) {
-        Logf(kLogWarn, "module %s: lib too large to copy (%lld bytes)", m.id.c_str(),
-             static_cast<long long>(st.st_size));
+    // An APK-backed entry copies just its library bytes; a memfd entry copies the whole file.
+    const bool ranged = m.lib_offset > 0;
+    const uint64_t start = ranged ? m.lib_offset : 0;
+    const uint64_t want = ranged ? m.lib_size : static_cast<uint64_t>(st.st_size);
+    if (st.st_size < 0 || want > env.max_copy_bytes ||
+        (ranged && start + want > static_cast<uint64_t>(st.st_size))) {
+        Logf(kLogWarn, "module %s: lib too large to copy or out of range (%llu bytes)", m.id.c_str(),
+             static_cast<unsigned long long>(want));
         return -1;
     }
-    if (lseek(src, 0, SEEK_SET) != 0) return -1;
+    if (lseek(src, static_cast<off_t>(start), SEEK_SET) != static_cast<off_t>(start)) return -1;
     auto mfd = env.memfd_create_fn ? env.memfd_create_fn : &DefaultMemfdCreate;
     auto rd = env.read_fn ? env.read_fn : &DefaultRead;
     auto wr = env.write_fn ? env.write_fn : &DefaultWrite;
@@ -235,10 +244,18 @@ int CopyToAppMemfd(int src, const ModuleEntry& m, const LoaderEnv& env) {
     std::vector<char> buf(256 * 1024);
     size_t total = 0;
     for (;;) {
-        ssize_t r = rd(src, buf.data(), buf.size());
+        size_t ask = buf.size();
+        if (ranged) {
+            if (total >= want) return dst;  // the whole entry was copied
+            if (want - total < ask) ask = static_cast<size_t>(want - total);
+        }
+        ssize_t r = rd(src, buf.data(), ask);
         if (r < 0 && errno == EINTR) continue;
         if (r < 0) break;
-        if (r == 0) return dst;  // EOF: complete copy
+        if (r == 0) {
+            if (ranged) break;  // the APK ended inside the entry
+            return dst;  // EOF: complete copy
+        }
         total += static_cast<size_t>(r);
         if (total > env.max_copy_bytes) {
             Logf(kLogWarn, "module %s: lib grew past the copy cap", m.id.c_str());
@@ -277,7 +294,7 @@ void LoadOne(const ModuleEntry& m, int fd, const LoaderEnv& env) {
     std::string name = LinkerNameFor(m.id, m.lib_name);
     auto dlopen_fd = env.dlopen_fd ? env.dlopen_fd : DefaultDlopenFd;
     auto dlsym_fn = env.dlsym ? env.dlsym : DefaultDlsym;
-    void* h = dlopen_fd ? dlopen_fd(name.c_str(), fd) : nullptr;
+    void* h = dlopen_fd ? dlopen_fd(name.c_str(), fd, m.lib_offset) : nullptr;
     if (h) {
         Logf(kLogInfo, "module %s: dlopen from the daemon fd", m.id.c_str());
     } else if (dlopen_fd) {
@@ -285,7 +302,7 @@ void LoadOne(const ModuleEntry& m, int fd, const LoaderEnv& env) {
         // an app-side copy.
         int copy = CopyToAppMemfd(fd, m, env);
         if (copy >= 0) {
-            h = dlopen_fd(name.c_str(), copy);
+            h = dlopen_fd(name.c_str(), copy, 0);
             close(copy);
             if (h) Logf(kLogInfo, "module %s: dlopen from an app-side memfd copy", m.id.c_str());
         }

@@ -13,11 +13,13 @@ private fun le(x: Int) = byteArrayOf(x.toByte(), (x shr 8).toByte(), (x shr 16).
 private fun frame(type: Int, payload: ByteArray, magic: Int = HyosProtocol.MAGIC, plen: Int = payload.size) =
     le(magic) + le(type) + le(plen) + payload
 
+private fun le64(x: Long) = ByteArray(8) { (x ushr (8 * it)).toByte() }
+
 private fun str(s: String): ByteArray = s.toByteArray().let { le(it.size) + it }
 
 // Example from the Task 3 report: Request{uid=10143, package="com.a", process="com.a:r"}.
 private val EXAMPLE_REQUEST =
-    hex("565848310100000018000000 9f270000 05000000 636f6d2e61 07000000 636f6d2e613a72")
+    hex("565848320100000018000000 9f270000 05000000 636f6d2e61 07000000 636f6d2e613a72")
 
 private val tests = linkedMapOf<String, () -> Unit>()
 
@@ -27,7 +29,7 @@ private fun test(name: String, body: () -> Unit) {
 
 fun main() {
   test("constants") {
-    check(HyosProtocol.MAGIC == 0x31485856)
+    check(HyosProtocol.MAGIC == 0x32485856)
     check(HyosProtocol.TYPE_REQUEST == 1 && HyosProtocol.TYPE_REPLY == 2 && HyosProtocol.TYPE_DONE == 3)
     check(HyosProtocol.MAX_MODULES == 16 && HyosProtocol.MAX_STR == 4096 && HyosProtocol.MAX_MSG == 262144)
     check(HyosProtocol.HEADER_SIZE == 12)
@@ -59,7 +61,7 @@ fun main() {
   }
 
   test("decode rejects bad magic") {
-    val b = EXAMPLE_REQUEST.copyOf().also { it[3] = 0x32 }
+    val b = EXAMPLE_REQUEST.copyOf().also { it[3] = 0x31 }
     check(HyosProtocol.decodeRequest(b) == null)
   }
 
@@ -127,7 +129,7 @@ fun main() {
 
   test("reply exact bytes") {
     val enc = HyosProtocol.encodeReply(listOf(ModuleEntry("i", "l", "c")))
-    check(enc.contentEquals(frame(2, le(1) + str("i") + str("l") + str("c"))))
+    check(enc.contentEquals(frame(2, le(1) + str("i") + str("l") + str("c") + le64(0) + le64(0))))
   }
 
   test("reply limits") {
@@ -142,8 +144,23 @@ fun main() {
     // count > 16 on decode
     check(HyosProtocol.decodeReply(frame(2, le(17))) == null)
     // count larger than entries present
-    check(HyosProtocol.decodeReply(frame(2, le(2) + str("i") + str("l") + str("c"))) == null)
+    check(HyosProtocol.decodeReply(frame(2, le(2) + str("i") + str("l") + str("c") + le64(0) + le64(0))) == null)
     check(HyosProtocol.decodeReply(EXAMPLE_REQUEST) == null)
+  }
+
+  test("reply carries the APK offset and size") {
+    val e = ModuleEntry("m", "l.so", "", 0x1122334455L, 0x0A0B0C0DL)
+    val enc = HyosProtocol.encodeReply(listOf(e))
+    check(enc.contentEquals(frame(2, le(1) + str("m") + str("l.so") + str("") + le64(0x1122334455L) + le64(0x0A0B0C0DL))))
+    check(HyosProtocol.decodeReply(enc) == listOf(e))
+    // one without the other, negatives, and the pre-offset format are all refused
+    check(HyosProtocol.encodeReply(listOf(ModuleEntry("m", "l", "", 5, 0))).isEmpty())
+    check(HyosProtocol.encodeReply(listOf(ModuleEntry("m", "l", "", 0, 5))).isEmpty())
+    check(HyosProtocol.encodeReply(listOf(ModuleEntry("m", "l", "", -1, -1))).isEmpty())
+    check(HyosProtocol.decodeReply(frame(2, le(1) + str("m") + str("l") + str("") + le64(5) + le64(0))) == null)
+    check(HyosProtocol.decodeReply(frame(2, le(1) + str("m") + str("l") + str("") + le64(0) + le64(5))) == null)
+    check(HyosProtocol.decodeReply(frame(2, le(1) + str("m") + str("l") + str(""))) == null)
+    check(HyosProtocol.decodeReply(frame(2, le(1) + str("m") + str("l") + str("") + le64(Long.MIN_VALUE) + le64(1))) == null)
   }
 
   test("done round trip and limits") {

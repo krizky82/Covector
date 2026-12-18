@@ -22,9 +22,10 @@ struct UniqueFd {
 
 extern "C" JNIEXPORT void JNICALL Java_org_matrix_vector_daemon_env_Dex2OatServer_doMountNative(
     JNIEnv *env, jobject, jboolean enabled, jstring r32, jstring d32, jstring r64, jstring d64) {
-    char dex2oat32[PATH_MAX], dex2oat64[PATH_MAX];
+    char dex2oat32[PATH_MAX] = {}, dex2oat64[PATH_MAX] = {};  // 32-bit wrapper is not shipped (arm64-only build)
     if (realpath("bin/dex2oat32", dex2oat32) == nullptr) {
-        PLOGE("resolve realpath for bin/dex2oat32");
+        LOGW("no bin/dex2oat32 (arm64-only build)");
+        r32 = d32 = nullptr;
     }
     if (realpath("bin/dex2oat64", dex2oat64) == nullptr) {
         PLOGE("resolve realpath for bin/dex2oat64");

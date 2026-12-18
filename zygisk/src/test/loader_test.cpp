@@ -16,7 +16,6 @@
 #include <sys/syscall.h>
 #include <vector>
 
-#include "main/cpp/hyos/companion.h"  // constants only (timeout ordering)
 #include "main/cpp/hyos/loader.h"
 #include "main/cpp/hyos/native_abi.h"
 #include "main/cpp/hyos/native_host.h"
@@ -50,7 +49,8 @@ static int FakeConnect(void* handle) {
 struct DlopenCall {
     std::string name;
     ino_t ino;
-    std::string bytes;  // first 4 KiB of a regular file (pread at 0), "" otherwise
+    std::string bytes;  // first 4 KiB of a regular file (pread at `offset`), "" otherwise
+    uint64_t offset = 0;
 };
 static std::vector<DlopenCall> g_dlopen_calls;
 static std::vector<bool> g_dlopen_fail;  // per call index
@@ -63,7 +63,7 @@ static int g_handles[kMaxModules];
 static int g_peer = -1;  // companion side
 // Bytes the loader had written to the companion socket when the first dlopen happened (-1: none).
 static ssize_t g_peer_bytes_at_first_dlopen = -1;
-static void* FakeDlopen(const char* name, int fd) {
+static void* FakeDlopen(const char* name, int fd, uint64_t offset) {
     if (g_dlopen_calls.empty() && g_peer >= 0) {
         static uint8_t peek[4096];
         g_peer_bytes_at_first_dlopen = recv(g_peer, peek, sizeof(peek), MSG_PEEK | MSG_DONTWAIT);
@@ -74,10 +74,10 @@ static void* FakeDlopen(const char* name, int fd) {
     std::string bytes;
     if (S_ISREG(st.st_mode)) {
         char b[4096];
-        ssize_t r = pread(fd, b, sizeof(b), 0);
+        ssize_t r = pread(fd, b, sizeof(b), static_cast<off_t>(offset));
         if (r > 0) bytes.assign(b, static_cast<size_t>(r));
     }
-    g_dlopen_calls.push_back({name, st.st_ino, bytes});
+    g_dlopen_calls.push_back({name, st.st_ino, bytes, offset});
     bool fail = (i < g_dlopen_fail.size() && g_dlopen_fail[i]) || g_fail_inos.count(st.st_ino) ||
                 (g_fail_copies && g_copy_inos.count(st.st_ino));
     g_dlopen_ok.push_back(!fail);
@@ -617,12 +617,13 @@ static void StrongOnAppSpecializedOverridesWeak() {
 // I2: the loader waits longer than the companion's whole daemon budget (+ margin for reading the
 // request and sending the reply), so a slow-but-successful answer is not dropped.
 static_assert(kLoaderRecvTimeoutMs == 2000, "loader recv timeout");
-static_assert(kCompanionDaemonBudgetMs == 1200, "companion shared daemon deadline");
+// The Rust companion's shared daemon deadline (env.rs DAEMON_BUDGET_MS).
+constexpr int kCompanionDaemonBudgetMs = 1200;
 static_assert(kLoaderRecvTimeoutMs >= kCompanionDaemonBudgetMs + 500,
               "loader must outwait the companion's daemon budget");
 static void Timeouts_Ordered() {
     assert(LoaderEnv{}.recv_timeout_ms == kLoaderRecvTimeoutMs);
-    assert(LoaderEnv{}.recv_timeout_ms > CompanionEnv{}.daemon_timeout_ms + 500);
+    assert(LoaderEnv{}.recv_timeout_ms > kCompanionDaemonBudgetMs + 500);
 }
 
 static void DlopenFailsFirst_CopyAndRetrySucceeds() {
@@ -649,6 +650,69 @@ static void DlopenFailsFirst_CopyAndRetrySucceeds() {
     assert(LogContains("app-side memfd copy"));
     assert(g_copy_fds.size() == 1 && IsClosedFd(g_copy_fds[0]));
     assert((ReadDones() == std::vector<std::string>{"a:libmodule.so"}));
+}
+
+// APK-backed entry (lib_offset > 0): the fd is the APK, dlopen gets the offset and nothing is copied.
+static void ApkBackedEntry_DlopenWithOffset_NoCopy() {
+    Reset();
+    ZygiskNextAPI api = MakeApi();
+    std::string apk = std::string(8192, 'H') + "LIBBYTES" + std::string(100, 't');
+    MemLib a(apk);
+    ModuleEntry e{"a:libmodule.so", "libmodule.so", ""};
+    e.lib_offset = 8192;
+    e.lib_size = 8;
+    SendFrameWithFds(g_peer, EncodeReply({e}), {a.fd});
+    Run(api, MakeEnv());
+    ExpectRequest(10123, "com.miui.weather2", "com.miui.weather2:remote");
+    ExpectAck();
+    assert(g_dlopen_calls.size() == 1);
+    assert(g_dlopen_calls[0].offset == 8192);
+    assert(g_dlopen_calls[0].bytes.compare(0, 8, "LIBBYTES") == 0);
+    assert(g_memfd_calls == 0);
+    assert(g_init_calls.size() == 1);
+    assert((ReadDones() == std::vector<std::string>{"a:libmodule.so"}));
+}
+
+// If mapping from the APK fails, only the entry's bytes (not the whole APK) are copied and the retry
+// uses offset 0.
+static void ApkBackedEntry_DlopenFails_CopiesOnlyTheRange() {
+    Reset();
+    ZygiskNextAPI api = MakeApi();
+    std::string apk = std::string(8192, 'H') + "LIBBYTES" + std::string(100, 't');
+    MemLib a(apk);
+    g_fail_inos = {a.ino};
+    ModuleEntry e{"a:libmodule.so", "libmodule.so", ""};
+    e.lib_offset = 8192;
+    e.lib_size = 8;
+    SendFrameWithFds(g_peer, EncodeReply({e}), {a.fd});
+    Run(api, MakeEnv());
+    ExpectRequest(10123, "com.miui.weather2", "com.miui.weather2:remote");
+    ExpectAck();
+    assert(g_dlopen_calls.size() == 2);
+    assert(g_dlopen_calls[0].offset == 8192);
+    assert(g_dlopen_calls[1].offset == 0);
+    assert(g_dlopen_calls[1].bytes == "LIBBYTES");
+    assert(g_memfd_calls == 1);
+    assert(g_init_calls.size() == 1 && g_init_calls[0].handle_index == 1);
+    assert((ReadDones() == std::vector<std::string>{"a:libmodule.so"}));
+}
+
+// A range past the end of the APK is never copied.
+static void ApkBackedEntry_RangeBeyondFile_NotCopied() {
+    Reset();
+    ZygiskNextAPI api = MakeApi();
+    MemLib a(std::string(100, 'x'));
+    g_fail_inos = {a.ino};
+    ModuleEntry e{"a:l.so", "l.so", ""};
+    e.lib_offset = 64;
+    e.lib_size = 100;
+    SendFrameWithFds(g_peer, EncodeReply({e}), {a.fd});
+    Run(api, MakeEnv());
+    ExpectRequest(10123, "com.miui.weather2", "com.miui.weather2:remote");
+    ExpectAck();
+    assert(g_dlopen_calls.size() == 1);
+    assert(g_memfd_calls == 0);
+    assert((ReadDones() == std::vector<std::string>{"a:l.so"}));
 }
 
 static void DlopenFailsBoth_DoneStillSent_NextModuleLoads() {
@@ -764,6 +828,9 @@ int main() {
     StrongOnAppSpecializedOverridesWeak();
     Timeouts_Ordered();
     DlopenFailsFirst_CopyAndRetrySucceeds();
+    ApkBackedEntry_DlopenWithOffset_NoCopy();
+    ApkBackedEntry_DlopenFails_CopiesOnlyTheRange();
+    ApkBackedEntry_RangeBeyondFile_NotCopied();
     DlopenFailsBoth_DoneStillSent_NextModuleLoads();
     CopyOverCap_NotAttempted();
     Ack_SentOnceBeforeFirstDlopen();

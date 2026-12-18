@@ -12,9 +12,9 @@ import java.nio.charset.StandardCharsets
  * Pure Kotlin on purpose (no `android.*`): it is compiled and tested on the host by
  * `daemon/src/test-host/run.sh`.
  *
- * Little-endian frame: u32 magic 'VXH1', u32 msg_type, u32 payload_len, payload. Strings are u32
+ * Little-endian frame: u32 magic 'VXH2', u32 msg_type, u32 payload_len, payload. Strings are u32
  * byte length + UTF-8 bytes. Request = u32 uid + package + process. Reply = u32 count + per module
- * (id, lib_name, config). Done = module id. Library fds travel out-of-band (SCM_RIGHTS), one per
+ * (id, lib_name, config, u64 lib_offset, u64 lib_size). Done = module id. Library fds travel out-of-band (SCM_RIGHTS), one per
  * Reply entry, in entry order.
  *
  * Decoders return null on anything malformed: bad magic or type, payload_len not equal to the bytes
@@ -25,7 +25,7 @@ import java.nio.charset.StandardCharsets
 object HyosProtocol {
   const val DAEMON_SOCKET_PATH = "/data/adb/vector/hyos/hyos.sock"
 
-  const val MAGIC = 0x31485856 // "VXH1" little-endian
+  const val MAGIC = 0x32485856 // "VXH2" little-endian
   const val TYPE_REQUEST = 1
   const val TYPE_REPLY = 2
   const val TYPE_DONE = 3
@@ -37,7 +37,18 @@ object HyosProtocol {
 
   data class Request(val uid: Int, val packageName: String, val process: String)
 
-  data class ModuleEntry(val id: String, val libName: String, val config: String)
+  /**
+   * [libOffset] == 0: the entry's fd is the library itself. Otherwise the fd is the module's APK and
+   * the library is the stored zip entry at `[libOffset, libOffset + libSize)`; both are 0 or both
+   * are positive.
+   */
+  data class ModuleEntry(
+      val id: String,
+      val libName: String,
+      val config: String,
+      val libOffset: Long = 0,
+      val libSize: Long = 0,
+  )
 
   private val EMPTY = ByteArray(0)
 
@@ -52,6 +63,10 @@ object HyosProtocol {
       out.write((x ushr 8) and 0xff)
       out.write((x ushr 16) and 0xff)
       out.write((x ushr 24) and 0xff)
+    }
+
+    fun u64(x: Long) {
+      for (i in 0 until 8) out.write(((x ushr (8 * i)) and 0xff).toInt())
     }
 
     fun str(s: String) {
@@ -93,6 +108,9 @@ object HyosProtocol {
       w.str(m.id)
       w.str(m.libName)
       w.str(m.config)
+      if (m.libOffset < 0 || m.libSize < 0 || (m.libOffset == 0L) != (m.libSize == 0L)) return EMPTY
+      w.u64(m.libOffset)
+      w.u64(m.libSize)
     }
     return frame(TYPE_REPLY, w)
   }
@@ -118,6 +136,15 @@ object HyosProtocol {
       for (i in 0 until 4) x = x or ((data[pos + i].toLong() and 0xff) shl (8 * i))
       pos += 4
       return x
+    }
+
+    /** A u64 that must fit a non-negative Long, or null. */
+    fun u64(): Long? {
+      if (remaining < 8) return null
+      var x = 0L
+      for (i in 0 until 8) x = x or ((data[pos + i].toLong() and 0xff) shl (8 * i))
+      pos += 8
+      return if (x < 0) null else x
     }
 
     fun str(): String? {
@@ -182,7 +209,10 @@ object HyosProtocol {
       val id = c.str() ?: return null
       val lib = c.str() ?: return null
       val cfg = c.str() ?: return null
-      out += ModuleEntry(id, lib, cfg)
+      val off = c.u64() ?: return null
+      val size = c.u64() ?: return null
+      if ((off == 0L) != (size == 0L)) return null
+      out += ModuleEntry(id, lib, cfg, off, size)
     }
     if (c.remaining != 0) return null
     return out

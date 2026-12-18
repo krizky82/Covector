@@ -10,6 +10,8 @@ pure=(
   "$src/data/HyosSelection.kt"
   "$src/data/HyosDisabledMarkers.kt"
   "$src/data/HyosCache.kt"
+  "$src/data/HyosZip.kt"
+  "$src/data/HyosScopeSnapshot.kt"
 )
 base="${TMPDIR:-/data/data/com.termux/files/usr/tmp}"
 mkdir -p "$base" || exit 2

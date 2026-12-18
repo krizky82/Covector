@@ -16,12 +16,14 @@
 // module is loaded; never for an empty Reply. If it cannot be sent, no module is loaded.
 //
 // fd fallback: the lib fd is a memfd created by the daemon in ITS SELinux domain, which the app
-// domain may be unable to map executable. If android_dlopen_ext(fd) fails, the loader copies the
-// fd's contents (at most max_copy_bytes) into an app-side memfd_create(MFD_CLOEXEC) and retries
+// domain may be unable to map executable (or the module's APK, with lib_offset > 0). If
+// android_dlopen_ext(fd) fails, the loader copies the library's bytes ([lib_offset, +lib_size) of an
+// APK fd, else the whole fd; at most max_copy_bytes) into an app-side memfd_create(MFD_CLOEXEC) and retries
 // android_dlopen_ext ONCE with that fd. Both fds are closed afterwards; kDone is sent either way.
 #include <sys/types.h>
 
 #include <cstddef>
+#include <cstdint>
 #include <string>
 
 #include "../include/zygisk_next_api.h"
@@ -29,8 +31,8 @@
 
 namespace vector::hyos {
 
-// Loader side of the timeout budget (see companion.h): must exceed the companion's shared
-// connect+daemon deadline (kCompanionDaemonBudgetMs, 1200 ms) plus a margin for reading the
+// Loader side of the timeout budget (see rust/src/env.rs): must exceed the companion's shared
+// connect+daemon deadline (DAEMON_BUDGET_MS, 1200 ms) plus a margin for reading the
 // Request and sending the Reply; pinned by loader_test.
 inline constexpr int kLoaderRecvTimeoutMs = 2000;
 // Largest lib copied into an app-side memfd by the dlopen fallback.
@@ -39,7 +41,8 @@ inline constexpr size_t kMaxLibCopyBytes = size_t{64} * 1024 * 1024;
 // OS-facing operations, injectable for host tests. Null members use the production default.
 struct LoaderEnv {
     uid_t (*get_uid)() = nullptr;                             // default: getuid
-    void* (*dlopen_fd)(const char* name, int fd) = nullptr;   // default: android_dlopen_ext
+    // default: android_dlopen_ext; offset > 0 maps the library stored at [offset, ..) of the fd (an APK)
+    void* (*dlopen_fd)(const char* name, int fd, uint64_t offset) = nullptr;
     void* (*dlsym)(void* handle, const char* sym) = nullptr;  // default: dlsym
     int (*memfd_create_fn)(const char* name, unsigned flags) = nullptr;  // default: memfd_create
     ssize_t (*read_fn)(int fd, void* buf, size_t n) = nullptr;           // default: read

@@ -152,7 +152,7 @@ androidComponents {
                             "intermediates/stripped_native_libs/$libDir/out/lib"
                         )
                     ) {
-                        include("**/libzygisk.so")
+                        include("arm64-v8a/libzygisk.so")
                     }
                 }
                 into("bin") {
@@ -162,8 +162,8 @@ androidComponents {
                             .buildDirectory
                             .dir("intermediates/cmake/$variantLowered/obj")
                     ) {
-                        include("**/dex2oat")
-                        include("**/liboat_hook.so")
+                        include("arm64-v8a/dex2oat")
+                        include("arm64-v8a/liboat_hook.so")
                     }
                 }
                 val dexOutPath =

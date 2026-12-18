@@ -277,7 +277,7 @@ subprojects {
 
             defaultConfig.apply {
                 minSdk = androidMinSdkVersion
-                ndk { abiFilters.addAll(listOf("arm64-v8a", "armeabi-v7a", "x86", "x86_64")) }
+                ndk { abiFilters.addAll(listOf("arm64-v8a")) }  // arm64 only (HyperOS runtime + Rust companion)
 
                 if (this is ApplicationDefaultConfig) {
                     targetSdk = androidTargetSdkVersion

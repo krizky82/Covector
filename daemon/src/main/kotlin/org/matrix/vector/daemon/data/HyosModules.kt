@@ -9,6 +9,8 @@ import java.io.File
 import java.io.FileDescriptor
 import java.io.IOException
 import java.util.zip.ZipFile
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption
 import org.matrix.vector.daemon.system.MATCH_ALL_FLAGS
 import org.matrix.vector.daemon.system.getPackageInfoCompat
 import org.matrix.vector.daemon.system.packageManager
@@ -19,6 +21,9 @@ private const val TAG = "VectorHyosModules"
 private const val MAX_LIST_BYTES = 64 * 1024
 
 /** Total size of the library memfds the daemon keeps for reuse. */
+/** An open library descriptor and, for an APK-backed one, where the library sits in it (else 0/0). */
+class HyosLibrary(val fd: FileDescriptor, val offset: Long, val size: Long)
+
 private const val LIB_CACHE_BYTES = 32L * 1024 * 1024
 
 /** A module library larger than this is refused rather than copied into memory. */
@@ -47,6 +52,64 @@ object HyosModules {
       Log.w(TAG, "Dropping ${all.size - capped.size} HyperOS libraries for $pkg (cap ${capped.size})")
     }
     return capped
+  }
+
+  // ---- scope snapshot (see HyosScopeSnapshot) ----
+
+  private val snapLock = Any()
+  private var snapT0 = 0L
+  private var snapFiles: List<HyosScopeSnapshot.FileStamp> = emptyList()
+  private var snapLastAttempt = 0L
+
+  private fun currentStamp(path: String): HyosScopeSnapshot.Current? =
+      runCatching {
+            val f = File(path)
+            if (!f.exists()) null
+            else HyosScopeSnapshot.Current(Os.stat(path).st_ino, f.lastModified())
+          }
+          .getOrNull()
+
+  /**
+   * Keeps `<hyos dir>/scope` current: a list of the apps that have an enabled module scoped to
+   * them, which the companion uses to answer unscoped apps without asking us. Rewritten only when
+   * the configuration files changed since it was read (and at most every 2 s), so the common call
+   * is a few stats. Never throws.
+   */
+  fun ensureScopeSnapshot() {
+    runCatching {
+          synchronized(snapLock) {
+            if (snapFiles.isNotEmpty() &&
+                HyosScopeSnapshot.isValid(snapT0, snapFiles, ::currentStamp)) {
+              return
+            }
+            val now = System.currentTimeMillis()
+            if (now - snapLastAttempt < 2000) return
+            snapLastAttempt = now
+            // Order matters: stamp the files and the clock BEFORE reading the rows, so a write that
+            // lands during or after the read always looks newer than the snapshot.
+            val db = FileSystem.dbPath.path
+            val files =
+                listOf(db, "$db-wal", "$db-journal").map {
+                  HyosScopeSnapshot.FileStamp(it, currentStamp(it)?.inode ?: 0L)
+                }
+            val apps = mutableListOf<Pair<String, Int>>()
+            ModuleDatabase.dbHelper.readableDatabase
+                .rawQuery(
+                    "SELECT DISTINCT s.app_pkg_name, s.user_id FROM scope s JOIN modules m " +
+                        "ON s.mid = m.mid WHERE m.enabled = 1 AND m.module_pkg_name != ?",
+                    arrayOf(HyosSelection.SELF))
+                .use { c -> while (c.moveToNext()) apps += c.getString(0) to c.getInt(1) }
+            val text = HyosScopeSnapshot.format(now, files, apps)
+            val target = FileSystem.hyosDirPath.resolve("scope")
+            val tmp = FileSystem.hyosDirPath.resolve("scope.tmp")
+            Files.write(tmp, text.toByteArray(Charsets.UTF_8))
+            Os.chmod(tmp.toString(), "644".toInt(8))
+            Files.move(tmp, target, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
+            snapT0 = now
+            snapFiles = files
+          }
+        }
+        .onFailure { Log.w(TAG, "Cannot update the scope snapshot", it) }
   }
 
   private fun scopeRows(pkg: String, userId: Int): List<HyosScopeRow> {
@@ -109,8 +172,11 @@ object HyosModules {
 
   private val cacheLock = Any()
 
-  /** Parsed native_init lists per APK version: (libName to zip entry) pairs, possibly empty. */
-  private val listCache = HyosLru<ApkKey, List<Pair<String, String>>>(maxEntries = 64, maxWeight = 64)
+  /** One declared library: its name, its zip entry, and where the entry can be mapped in place (or null). */
+  private data class LibInfo(val name: String, val entry: String, val stored: HyosStoredEntry?)
+
+  /** Parsed native_init lists per APK version, possibly empty. */
+  private val listCache = HyosLru<ApkKey, List<LibInfo>>(maxEntries = 64, maxWeight = 64)
 
   /** Sealed read-only-after-fill memfds per library version; closed when evicted. */
   private val libCache =
@@ -119,8 +185,31 @@ object HyosModules {
           maxWeight = LIB_CACHE_BYTES,
           onRemove = { _, pfd -> runCatching { pfd.close() } })
 
+  private val pageSize: Long by lazy { Os.sysconf(OsConstants._SC_PAGESIZE) }
+
+  /** The entry's place in [apk] if the linker could map it there, else null. */
+  private fun storedLocation(apk: String, entry: String): HyosStoredEntry? =
+      runCatching {
+            java.io.RandomAccessFile(apk, "r").use { raf ->
+              HyosZip.locateStored(
+                  raf.length(),
+                  { pos, buf ->
+                    raf.seek(pos)
+                    try {
+                      raf.readFully(buf)
+                      true
+                    } catch (e: java.io.EOFException) {
+                      false
+                    }
+                  },
+                  entry,
+                  pageSize)
+            }
+          }
+          .getOrNull()
+
   /** Reads the lists of [apk] and caches the outcome; null on a read failure (not cached). */
-  private fun parseLibs(modulePkg: String, apk: String, key: ApkKey): List<Pair<String, String>>? {
+  private fun parseLibs(modulePkg: String, apk: String, key: ApkKey): List<LibInfo>? {
     val libs =
         runCatching {
               ZipFile(File(apk)).use { zip ->
@@ -133,7 +222,7 @@ object HyosModules {
                     Log.w(TAG, "$modulePkg lists $lib but has none for $abis")
                     null
                   } else {
-                    lib to entry
+                    LibInfo(lib, entry, storedLocation(apk, entry))
                   }
                 }
               }
@@ -165,8 +254,10 @@ object HyosModules {
       val key = apkKeyOf(apk) ?: continue
       val libs = synchronized(cacheLock) { listCache.get(key) } ?: parseLibs(row.modulePkg, apk, key)
       if (!libs.isNullOrEmpty()) {
-        return libs.map { (lib, entry) ->
-          HyosModule("${row.modulePkg}:$lib", row.modulePkg, apk, entry, lib, "")
+        return libs.map { l ->
+          HyosModule(
+              "${row.modulePkg}:${l.name}", row.modulePkg, apk, l.entry, l.name, "",
+              l.stored?.offset ?: 0, l.stored?.size ?: 0)
         }
       }
     }
@@ -178,23 +269,40 @@ object HyosModules {
    * ANDROID_DLEXT_USE_LIBRARY_FD). The caller owns it and closes it once sent. Null on any failure,
    * or below Android 11 where memfd is not available to Java.
    *
+   * A library stored uncompressed at a page boundary in its APK is not copied at all: the result is
+   * the open APK plus the entry's offset and size (the same pages the page cache already holds).
+   *
    * The library is extracted once per APK version into a sealed memfd (no further writes, resizes
    * or growth are possible) and every caller gets its own read-only open of it, so clients share
    * the pages but neither the file offset nor any way to modify them. If that path fails, the
    * library is extracted fresh for this one caller.
    */
-  fun openLibrary(module: HyosModule): FileDescriptor? {
+  fun openLibrary(module: HyosModule): HyosLibrary? {
+    if (module.libOffset > 0) {
+      // Stored and aligned in the APK: hand over the APK itself, the loader maps the entry in place.
+      runCatching {
+            Os.open(module.apkPath, OsConstants.O_RDONLY or OsConstants.O_CLOEXEC, 0)
+          }
+          .onFailure { Log.w(TAG, "Cannot open ${module.apkPath} for ${module.id}", it) }
+          .getOrNull()
+          ?.let {
+            return HyosLibrary(it, module.libOffset, module.libSize)
+          }
+    }
     if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return null
     val key = apkKeyOf(module.apkPath)?.let { LibKey(it, module.libEntry) }
     if (key != null) {
       runCatching { openCached(module, key) }
           .onFailure { Log.w(TAG, "Library cache unavailable for ${module.id}", it) }
           .getOrNull()
-          ?.let { return it }
+          ?.let {
+            return HyosLibrary(it, 0, 0)
+          }
     }
     return runCatching { extract(module, sealable = false) }
         .onFailure { Log.w(TAG, "Cannot extract the library of ${module.id}", it) }
         .getOrNull()
+        ?.let { HyosLibrary(it, 0, 0) }
   }
 
   private fun openCached(module: HyosModule, key: LibKey): FileDescriptor? =

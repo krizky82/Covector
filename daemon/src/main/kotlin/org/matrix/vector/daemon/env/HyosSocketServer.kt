@@ -183,15 +183,17 @@ object HyosSocketServer {
           sendEmpty(out)
         }
         is HyosIdentity.Verdict.Serve -> {
+          HyosModules.ensureScopeSnapshot()
           val served = mutableListOf<HyosModule>()
           val modules =
               runCatching { HyosModules.scopedFor(verdict.packageName, verdict.userId) }
                   .onFailure { Log.e(TAG, "Module lookup for ${verdict.packageName} failed", it) }
                   .getOrDefault(emptyList())
           for (module in modules) {
-            val fd = HyosModules.openLibrary(module) ?: continue
-            fds += fd
-            served += module
+            val lib = HyosModules.openLibrary(module) ?: continue
+            fds += lib.fd
+            // Report what was actually sent: the memfd fallback has no offset.
+            served += module.copy(libOffset = lib.offset, libSize = lib.size)
           }
           val reply = HyosProtocol.encodeReply(HyosSelection.toEntries(served))
           replied = true

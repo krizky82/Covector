@@ -35,3 +35,16 @@ SDK assembled by hand at `~/android-sdk-vector` (no sdkmanager, no licence promp
 - In the NDK dir make `toolchains/llvm/prebuilt/<each entry of linux-arm64>` symlinks and `prebuilt/linux-x86_64 -> linux-arm64` (AGP/Termux-CMake leave the host tag empty; the strip task asks for linux-x86_64).
 - `local.properties`: `sdk.dir=$HOME/android-sdk-vector`; run with `ANDROID_HOME=$HOME/android-sdk-vector ./gradlew :zygisk:zipDebug -Pandroid.aapt2FromMavenOverride=$PREFIX/bin/aapt2`.
 - `git submodule update --init --recursive --depth 1` first. Note $TMPDIR gets wiped during long builds; keep logs elsewhere.
+
+## Rust companion (arm64 only)
+
+The HyperOS root companion lives in `zygisk/src/main/rust` (crate `vector_hyos_companion`, one
+dependency: `libc`, pinned by the committed `Cargo.lock`). CMake runs `cargo build --locked --release
+--target aarch64-linux-android` for the `arm64-v8a` ABI and links the staticlib whole-archive into
+`libzygisk.so`, which then exports `zn_companion_module`. Other ABIs build without it (the HyperOS
+runtime is arm64-only).
+
+- Needs `cargo`/`rustc` with the `aarch64-linux-android` std on PATH (Termux: `pkg install rust`).
+- Default is `cargo --offline`; the `libc` crate must be in `~/.cargo/registry` (run `cargo fetch`
+  once, or configure with `-DVECTOR_CARGO_OFFLINE=OFF`).
+- Unit and connection tests: `cd zygisk/src/main/rust && cargo test` (host = device, no emulator).
