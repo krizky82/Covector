@@ -227,10 +227,15 @@ void CovectorModule::onLoad(zygisk::Api *api, JNIEnv *env) {
     // Create two singlton instances for classes Context and ConfigBridge
     instance_.reset(this);
     ConfigImpl::Init();
-    // Every injected app forks from this process. Decompress libart/linker .gnu_debugdata once here
-    // so the buffer is inherited copy-on-write instead of costing ~100-200 ms per app launch.
+    // Every injected app forks from this process. Decompress libart/linker/binder .gnu_debugdata
+    // once here so the buffer is inherited copy-on-write instead of costing ~100-200 ms per app
+    // launch. BinderCaller::Initialize() in each injected app still resolves its three
+    // IPCThreadState symbols, but no longer parses libbinder to reach them. GetLibBinder() does
+    // not cache a failed parse, so an early zygote that has not mapped libbinder yet simply retries
+    // on first use.
     ElfSymbolCache::GetArt();
     ElfSymbolCache::GetLinker();
+    ElfSymbolCache::GetLibBinder();
     LOGD("Vector Zygisk module loaded");
 }
 
