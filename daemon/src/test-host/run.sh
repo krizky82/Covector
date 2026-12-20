@@ -11,7 +11,6 @@ pure=(
   "$src/data/HyosSelection.kt"
   "$src/data/HyosDisabledMarkers.kt"
   "$src/data/HyosCache.kt"
-  "$src/data/HyosHookPackages.kt"
   "$src/data/HyosZip.kt"
   "$src/data/HyosScopeSnapshot.kt"
 )

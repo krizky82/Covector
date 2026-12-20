@@ -288,7 +288,8 @@ fn the_daemon_sees_the_peer_uid_not_the_one_in_the_body() {
 fn rejected_requests_never_reach_the_daemon() {
     let _g = serial();
     // non-target uid, failing SO_PEERCRED, malformed bytes, traversal in the package name
-    let cases: Vec<(&str, Box<dyn Fn(&mut Env)>, Vec<u8>)> = vec![
+    type Case = (&'static str, Box<dyn Fn(&mut Env)>, Vec<u8>);
+    let cases: Vec<Case> = vec![
         ("system uid", Box::new(|e| e.peer_cred_override = Some(Arc::new(|_| Some((1000, 99))))), app_request()),
         ("peercred fails", Box::new(|e| e.peer_cred_override = Some(Arc::new(|_| None))), app_request()),
         ("malformed", Box::new(|_| {}), b"not a frame at all".to_vec()),
@@ -676,7 +677,7 @@ fn the_watcher_is_bounded_even_with_a_stuck_clock() {
         }
     });
     watch_process(&env, APP_PID, "com.a", &["m1".to_string()], 1000, None);
-    assert!(c.sleeps.load(Ordering::SeqCst) <= (env.watch_window_ms / env.watch_step_ms) as i32);
+    assert!(c.sleeps.load(Ordering::SeqCst) <= (env.watch_window_ms / env.watch_step_ms));
 }
 
 #[test]
@@ -849,7 +850,7 @@ fn async_entry_over_cap_or_spawn_failure_replies_empty_and_runs_nothing() {
     assert!(!handle_connection_async(OwnedFd::from(comp), &env));
     let (io, f) = sys::recv_frame(app.as_raw_fd(), sys::mono_ms() + 1000, None);
     assert_eq!((io, decode_reply(&f)), (Io::Ok, Some(vec![])));
-    assert_eq!(app.write(b"x").map(|_| ()).is_err() || true, true);
+    assert!(app.write(b"x").is_err(), "companion side is closed");
     assert_eq!(conn::inflight_total(), base, "slot released");
 
     // over the cap: the spawn hook is never called

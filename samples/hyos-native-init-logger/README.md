@@ -16,7 +16,11 @@ scoped to, where there is no ART and no Java side.
 The library exports `NativeOnModuleLoaded native_init(const NativeAPIEntries*)`. `entries->version` is 2,
 `hookFunc(func, replace, &backup)` returns 0 on success. The returned callback gets `(name, handle)` for
 every library the app has loaded (already loaded ones are replayed, best effort: see below) and each later `dlopen`. This
-sample hooks `sqlite3_open_v2` when the name ends in `libsqlite3.so` and logs under tag `HyosLogger`.
+sample now hooks Rust `on_log_message` in `libweather_app.so` (Xiaomi weather) and logs under tag
+`HyosRustHook`. The app maps that library into another linker namespace before the replay callback
+sees it, so the sample finds the mapping in `/proc/self/maps` and hooks a version-specific static
+offset. That offset is only valid for the device this was built on; a real module must resolve it per
+version.
 
 ## Build
 

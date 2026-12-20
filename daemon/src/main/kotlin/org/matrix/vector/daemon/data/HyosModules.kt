@@ -85,6 +85,7 @@ object HyosModules {
           synchronized(snapLock) {
             if (snapFiles.isNotEmpty() &&
                 HyosScopeSnapshot.isValid(snapT0, snapFiles, ::currentStamp)) {
+              HyosSocketServer.markSnapshot(true)
               return
             }
             // The snapshot is already known to be unusable: rewrite it now instead of leaving
@@ -143,7 +144,14 @@ object HyosModules {
   }
 
   /** Number of apps in a currently valid snapshot, or -1 when it is absent or stale. */
-  fun scopedAppCount(): Int =
+  fun scopedAppCount(): Int {
+    // A config write after the last app launch makes the snapshot stale, which says nothing about
+    // the runtime's health. Rebuild it here instead of demoting the status until the next launch.
+    ensureScopeSnapshot()
+    return scopedAppCountLocked()
+  }
+
+  private fun scopedAppCountLocked(): Int =
       synchronized(snapLock) {
         if (snapFiles.isEmpty() || !HyosScopeSnapshot.isValid(snapT0, snapFiles, ::currentStamp)) {
           HyosSocketServer.markSnapshot(false)

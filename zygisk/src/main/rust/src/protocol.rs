@@ -259,7 +259,7 @@ mod tests {
             lib_offset: 0x11_2233_4455,
             lib_size: 0x0a0b_0c0d,
         };
-        let b = encode_reply(&[e.clone()]).unwrap();
+        let b = encode_reply(std::slice::from_ref(&e)).unwrap();
         assert_eq!(decode_reply(&b), Some(vec![e]));
         let n = b.len();
         assert_eq!(&b[n - 16..n - 8], &[0x55, 0x44, 0x33, 0x22, 0x11, 0, 0, 0]);
@@ -347,7 +347,7 @@ mod tests {
         let mut p = Vec::new();
         put_u32(&mut p, 1);
         put_u32(&mut p, (MAX_STR + 1) as u32);
-        p.extend(std::iter::repeat(b'a').take(MAX_STR + 1));
+        p.extend(std::iter::repeat_n(b'a', MAX_STR + 1));
         put_u32(&mut p, 0);
         assert_eq!(decode_request(&tframe(1, &p)), None);
     }

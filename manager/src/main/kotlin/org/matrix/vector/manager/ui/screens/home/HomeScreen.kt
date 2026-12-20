@@ -56,6 +56,7 @@ import org.matrix.vector.ui.credits.CreditsCard
 @Composable
 fun HomeScreen(
     onOpenStatus: () -> Unit,
+    onOpenCrash: () -> Unit,
     onOpenLogs: () -> Unit,
     viewModel: HomeViewModel = viewModel(factory = HomeViewModel.Factory),
 ) {
@@ -224,7 +225,7 @@ fun HomeScreen(
             .background(MaterialTheme.colorScheme.surfaceContainer)
             .padding(horizontal = 16.dp, vertical = 8.dp)
     ) {
-      SystemStatusSection(onOpenCrash = onOpenStatus, snackbars = snackbars)
+      SystemStatusSection(onOpenCrash = onOpenCrash, snackbars = snackbars)
     }
     TextButton(onClick = onOpenLogs) { Text(stringResource(UiR.string.status_logs_open)) }
 

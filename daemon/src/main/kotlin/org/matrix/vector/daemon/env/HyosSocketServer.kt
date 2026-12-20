@@ -94,6 +94,11 @@ object HyosSocketServer {
         val path = FileSystem.setupHyos()
         socketFile = File(path)
 
+        // Publish a first scope snapshot before any app connects, so the manager does not report
+        // DEGRADED merely because no HyperOS app has been launched yet this boot.
+        runCatching { HyosModules.ensureScopeSnapshot() }
+            .onFailure { Log.w(TAG, "Initial HyperOS scope snapshot failed", it) }
+
         rootSocket = LocalSocket()
         rootSocket.bind(LocalSocketAddress(path, LocalSocketAddress.Namespace.FILESYSTEM))
         // Root only. The directory is 0700 already, which covers the moment before this chmod.

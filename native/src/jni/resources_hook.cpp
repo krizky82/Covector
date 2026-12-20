@@ -13,6 +13,7 @@
 #include "framework/android_types.h"
 #include "jni/jni_bridge.h"
 #include "jni/jni_hooks.h"
+#include "jni/mapped_range.h"
 #include "jni/resources_hook.h"
 
 namespace vector::native::jni {
@@ -233,24 +234,6 @@ VECTOR_DEF_NATIVE_METHOD(jobject, ResourcesHook, buildDummyClassLoader, jobject 
     return BuildDummySuperClassLoader(env, parent,
                                       lsplant::JUTFString(env, resource_super_class).get(),
                                       lsplant::JUTFString(env, typed_array_super_class).get());
-}
-
-/**
- * @brief Reports whether the pages spanning [addr, addr + len) are mapped.
- *
- * msync on an unmapped range fails with ENOMEM, which turns a read that would raise SIGSEGV into an
- * answer. The search below walks off the end of a struct whose size it does not know, so it needs
- * one.
- *
- * hook_bridge.cpp has the same helper, also with internal linkage. Folding the two into a shared
- * header is a follow-up; both are being edited in this round.
- */
-static bool IsMapped(uintptr_t addr, size_t len) {
-    static const size_t page = static_cast<size_t>(sysconf(_SC_PAGESIZE));
-    if (page == 0) return false;
-    const uintptr_t start = addr & ~(page - 1);
-    const size_t span = ((addr + len) - start + page - 1) & ~(page - 1);
-    return msync(reinterpret_cast<void *>(start), span, MS_ASYNC) == 0;
 }
 
 // The attribute name map is the member behind the string pool, so the distance to it is

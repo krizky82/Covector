@@ -250,6 +250,7 @@ private fun EntryProviderScope<NavKey>.registerRoutes(navigator: Navigator) {
     entry<TopLevelRoute.Home> {
         HomeScreen(
             onOpenStatus = { navigator.go(SystemStatus) },
+            onOpenCrash = { navigator.go(CrashTrace) },
             onOpenLogs = { navigator.go(TopLevelRoute.Logs) },
         )
     }

@@ -178,8 +178,7 @@ jobs:
       #
       # A pushed `v*` tag is a stable release, not a canary. It is published here from the same
       # signed zips this build produced, so cutting a release is `git tag && git push` with nothing
-      # hand-uploaded afterwards — the hand-assembly is exactly how v2.0's assets came to disagree
-      # with zygisk/update.json (#811), and an automated attach cannot drift from what was built.
+      # hand-uploaded afterwards, so an automated attach cannot drift from what was built.
       #
       # Marked `--latest`, unlike the canaries below: this is what `releases/latest`, and therefore
       # the manager's update check, resolves to. The body is the module's own zygisk/changelog.md

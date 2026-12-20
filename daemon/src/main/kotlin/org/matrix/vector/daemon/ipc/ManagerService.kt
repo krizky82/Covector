@@ -624,14 +624,16 @@ object ManagerService : IManagerService.Stub() {
         }
   }
 
-  override fun getHyperOSRuntimeState(): Int =
-      HyosRuntimeStatus.stateOf(
+  override fun getHyperOSRuntimeState(): Int {
+    if (HyosSocketServer.listening) runCatching { HyosModules.ensureScopeSnapshot() }
+    return HyosRuntimeStatus.stateOf(
           attempted = HyosSocketServer.startAttempted,
           listening = HyosSocketServer.listening,
           failed = HyosSocketServer.failed,
           snapshotValid = HyosSocketServer.snapshotValid,
           tokenReady = HyosProtocol.token != HyosProtocol.DEFAULT_TOKEN,
       )
+  }
 
   override fun getHyperOSScopedAppCount(): Int =
       if (getHyperOSRuntimeState() == HyosRuntimeStatus.READY) HyosModules.scopedAppCount() else -1

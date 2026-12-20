@@ -26,6 +26,10 @@ pub const APP_SEND_MS: i32 = 1500;
 /// Max concurrent crash watchers; beyond this, watching is skipped.
 pub const MAX_WATCHERS: i32 = 16;
 
+pub type PeerCredFn = Arc<dyn Fn(RawFd) -> Option<(u32, i32)> + Send + Sync>;
+pub type LabelLibFn = Arc<dyn Fn(RawFd, &str) + Send + Sync>;
+pub type KillVerifiedFn = Arc<dyn Fn(i32, u32) -> Option<bool> + Send + Sync>;
+
 #[derive(Clone)]
 pub struct Env {
     /// Root of `sentinel/`, `disabled/`, `strikes/` and the daemon's `scope` snapshot.
@@ -43,10 +47,10 @@ pub struct Env {
     /// Blocks until the pid exits or `ms` passed. `None`: the watcher polls `pid_alive` every step.
     pub wait_exit: Option<Arc<dyn Fn(i32, i32) + Send + Sync>>,
     /// Test-only: replaces SO_PEERCRED (`None` result = failure).
-    pub peer_cred_override: Option<Arc<dyn Fn(RawFd) -> Option<(u32, i32)> + Send + Sync>>,
+    pub peer_cred_override: Option<PeerCredFn>,
     /// Test-only: replaces the daemon-side SO_PEERCRED check. The real companion requires the daemon
     /// socket peer to be root; tests over socketpairs substitute their own identity.
-    pub daemon_peer_cred_override: Option<Arc<dyn Fn(RawFd) -> Option<(u32, i32)> + Send + Sync>>,
+    pub daemon_peer_cred_override: Option<PeerCredFn>,
     /// Runs a crash-watcher job. `None`: a detached thread.
     pub spawn_watcher: Option<Arc<dyn Fn(Job) + Send + Sync>>,
     /// Runs one connection handler; returns false if it could not be started (the job is then
@@ -57,10 +61,10 @@ pub struct Env {
     pub pid_uid_fn: Option<Arc<dyn Fn(i32) -> i64 + Send + Sync>>,
     pub kill_fn: Option<Arc<dyn Fn(i32, i32) -> i32 + Send + Sync>>,
     /// Relabels a memfd library fd (never called for APK-backed entries). `None`: the real relabel.
-    pub label_lib_fd: Option<Arc<dyn Fn(RawFd, &str) + Send + Sync>>,
+    pub label_lib_fd: Option<LabelLibFn>,
     /// Signals a hung app through a uid-verified pidfd. `None` result from the hook: pidfd is
     /// unavailable and the caller must fall back to the re-checked kill_fn.
-    pub kill_verified_fn: Option<Arc<dyn Fn(i32, u32) -> Option<bool> + Send + Sync>>,
+    pub kill_verified_fn: Option<KillVerifiedFn>,
 
     pub app_read_timeout_ms: i32,
     pub daemon_timeout_ms: i32,

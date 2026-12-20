@@ -51,7 +51,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontFamily
@@ -264,7 +263,6 @@ private fun ColorSection(
         }
     }
 
-    TonalPreview(dynamicColor = dynamicColor, seed = seed, dark = dark)
 }
 
 /** One choosable colour source: a filled circle that gains a ring when it is the live one. */
@@ -299,54 +297,6 @@ private fun SourceSwatch(
                     if (fill != null) MaterialTheme.colorScheme.onPrimary
                     else MaterialTheme.colorScheme.onPrimaryContainer,
                 modifier = Modifier.size(20.dp),
-            )
-        }
-    }
-}
-
-/** The tones the current source produces, light to dark — the values the scheme actually hands out. */
-@Composable
-private fun TonalPreview(dynamicColor: Boolean, seed: Int, dark: Boolean) {
-    val scheme = MaterialTheme.colorScheme
-    val swatches =
-        if (dynamicColor) {
-            listOf(
-                scheme.primary,
-                scheme.onPrimaryContainer,
-                scheme.primaryContainer,
-                scheme.secondary,
-                scheme.secondaryContainer,
-                scheme.tertiary,
-                scheme.tertiaryContainer,
-                scheme.surfaceContainerHighest,
-                scheme.surfaceContainer,
-                scheme.surface,
-            )
-        } else {
-            remember(seed, dark) {
-                val ramp = SeedScheme.Ramp(with(SeedScheme) { Color(seed).toWheel().second }, 48f)
-                SeedScheme.PREVIEW_TONES.map { ramp[it] }
-            }
-        }
-
-    Row(
-        modifier = Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 10.dp),
-        horizontalArrangement = Arrangement.spacedBy(3.dp),
-    ) {
-        swatches.forEachIndexed { index, colour ->
-            Box(
-                modifier =
-                    Modifier.weight(1f)
-                        .height(28.dp)
-                        .clip(
-                            when (index) {
-                                0 -> RoundedCornerShape(topStart = 14.dp, bottomStart = 14.dp)
-                                swatches.lastIndex ->
-                                    RoundedCornerShape(topEnd = 14.dp, bottomEnd = 14.dp)
-                                else -> RectangleShape
-                            }
-                        )
-                        .background(colour)
             )
         }
     }

@@ -15,6 +15,7 @@
 #include "elf/symbol_cache.h"
 #include "jni/jni_bridge.h"
 #include "jni/jni_hooks.h"
+#include "jni/mapped_range.h"
 
 namespace {
 
@@ -769,15 +770,6 @@ VECTOR_DEF_NATIVE_METHOD(jboolean, HookBridge, setTrusted, jobject cookie) {
 }
 
 /**
- * @brief Reports whether the pages spanning [addr, addr + len) are mapped.
- *
- * msync on an unmapped range fails with ENOMEM, which turns a read that would raise SIGSEGV into
- * an answer, for the two readers below that work out an address instead of being handed one.
- * Defined next to the second of them.
- */
-static bool IsMapped(uintptr_t addr, size_t len);
-
-/**
  * @brief Clears ACC_FINAL on a field, so that reflection will write it again.
  *
  * Android 17 refuses every reflective write to a static final field
@@ -965,14 +957,6 @@ VECTOR_DEF_NATIVE_METHOD(jobjectArray, HookBridge, legacyApiPrefixes) {
         env->DeleteLocalRef(value);
     }
     return result;
-}
-
-static bool IsMapped(uintptr_t addr, size_t len) {
-    static const size_t page = static_cast<size_t>(sysconf(_SC_PAGESIZE));
-    if (page == 0) return false;
-    const uintptr_t start = addr & ~(page - 1);
-    const size_t span = ((addr + len) - start + page - 1) & ~(page - 1);
-    return msync(reinterpret_cast<void *>(start), span, MS_ASYNC) == 0;
 }
 
 /**

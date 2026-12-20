@@ -1,6 +1,5 @@
 package org.matrix.vector.manager.ui.screens.home
 import kotlinx.coroutines.CancellationException
-import org.matrix.vector.manager.data.repository.FrameworkUpdateState
 import org.matrix.vector.manager.data.repository.LaunchShortcut
 import org.matrix.vector.manager.data.repository.ManagerInstallStep
 import android.os.Build
@@ -9,20 +8,11 @@ import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.combine
-import kotlinx.coroutines.flow.drop
-import kotlinx.coroutines.flow.flowOn
-import kotlinx.coroutines.flow.map
-import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
-import kotlin.random.Random
 import kotlinx.coroutines.launch
 import org.matrix.vector.ipc.IManagerService
-import org.matrix.vector.manager.data.github.CommunityFeed
-import org.matrix.vector.manager.data.github.GitHubRepository
 import org.matrix.vector.manager.data.model.ManagerCopy
 import org.matrix.vector.manager.di.ServiceLocator
 import org.matrix.vector.manager.ipc.DaemonClient
@@ -171,7 +161,6 @@ data class DeviceInfo(
 
 class HomeViewModel(
     private val daemon: DaemonClient,
-    private val github: GitHubRepository,
 ) : ViewModel() {
 
     val openLinksExternally: StateFlow<Boolean> = ServiceLocator.settings.openLinksExternally
@@ -179,12 +168,6 @@ class HomeViewModel(
 
     private val _status = MutableStateFlow(FrameworkStatus())
     val status: StateFlow<FrameworkStatus> = _status.asStateFlow()
-
-    private val _feed = MutableStateFlow(CommunityFeed())
-    val feed: StateFlow<CommunityFeed> = _feed.asStateFlow()
-
-    private val _refreshing = MutableStateFlow(false)
-    val refreshing: StateFlow<Boolean> = _refreshing.asStateFlow()
 
     val device = DeviceInfo()
 
@@ -230,34 +213,6 @@ class HomeViewModel(
     /** Set once the reader has said they do not want to be offered a launcher icon again. */
     val launcherPromptDismissed: StateFlow<Boolean>
         get() = ServiceLocator.settings.launcherPromptDismissed
-
-    /**
-     * Whether the status badge should still be pointing out that it opens something.
-     *
-     * The settings for how to open Covector are on that page and the badge is the only way to it, so a
-     * reader who has never tapped it has no reason to think a tick is a button — #856. The header
-     * makes the case by having the tick turn into a gear for a moment now and then, and this is what
-     * calls it off once it has been made.
-     */
-    val statusBadgeHint: StateFlow<Boolean> =
-        ServiceLocator.settings.statusBadgeOpens
-            .map { it < STATUS_BADGE_HINT_OPENS }
-            .stateIn(
-                viewModelScope,
-                SharingStarted.WhileSubscribed(5_000),
-                ServiceLocator.settings.statusBadgeOpens.value < STATUS_BADGE_HINT_OPENS,
-            )
-
-    /**
-     * Counts a badge tap that opened System status.
-     *
-     * Only the badge, not every arrival at that page: the hint is teaching where *this control*
-     * leads, so a visit that came from a notification or a deep link has not learnt it.
-     */
-    fun noteStatusBadgeOpened() = ServiceLocator.settings.noteStatusBadgeOpened()
-
-    /** Re-cuts today's badge count, so a session that crossed midnight offers the hint again. */
-    fun refreshStatusBadgeHint() = ServiceLocator.settings.refreshStatusBadgeOpens()
 
     fun refreshPresence() {
         val context = ServiceLocator.context
@@ -348,35 +303,6 @@ class HomeViewModel(
                     if (service != null) refreshToggles()
                 }
         }
-        // Returning to Home is not a reason to talk to GitHub. The page renders from disk every
-        // time and only occasionally goes and checks — the window it shows changes a few times a
-        // week at most, and the user's battery and their share of an anonymous rate limit are worth
-        // more than redrawing identical rows. Pull-to-refresh is always there when they do want it.
-        //
-        // Opening the app *is* a reason, and the toss used to apply there too: four launches in five
-        // showed whatever was on disk, which after a while is a feed that has quietly stopped
-        // moving — and a cold start is exactly when it has had the longest to go stale. So the first
-        // Home of a process always checks, and the toss governs only the visits after it. Process
-        // scope rather than a timestamp because that is what "since the app was opened" means here:
-        // parasitically the host is `com.android.shell` and is killed constantly, but each of those
-        // deaths is also what makes the next arrival a first launch to the reader.
-        val firstThisProcess = !homeOpenedThisProcess
-        homeOpenedThisProcess = true
-        val checkNow = firstThisProcess || Random.nextFloat() >= FEED_PAUSE_PROBABILITY
-        refreshFeed(
-            if (checkNow) GitHubRepository.Freshness.Revalidate
-            else GitHubRepository.Freshness.Cached
-        )
-        viewModelScope.launch {
-            // drop(1): the value on subscription is the window already rendered.
-            ServiceLocator.settings.activityWindowMonths.drop(1).collect {
-                _windowChanged.value = true
-                // From disk, not from GitHub. The archive already holds the commits; the window is
-                // only a view of it, so re-cutting it costs nothing and the feed answers on the
-                // frame after the sheet closes.
-                _feed.value = github.load(GitHubRepository.Freshness.Cached)
-            }
-        }
     }
 
     private suspend fun refreshStatus(service: IManagerService?) {
@@ -457,63 +383,6 @@ class HomeViewModel(
 
     }
 
-    // --- filtering the rail by author ---------------------------------------------------------
-
-    /**
-     * The logins whose commits are being shown, lower-cased; empty means everyone.
-     *
-     * A set rather than a single login because collaboration is the thing this screen is about:
-     * two people's rails side by side answers "what did we do together", which one person's rail
-     * cannot. Emptying it is the only way out of filter mode, so there is exactly one way back to
-     * the whole history and it is the same gesture that got you here.
-     */
-    private val _authorFilter = MutableStateFlow<Set<String>>(emptySet())
-    val authorFilter: StateFlow<Set<String>> = _authorFilter.asStateFlow()
-
-    fun toggleAuthorFilter(login: String) {
-        val key = login.lowercase()
-        _authorFilter.update { if (key in it) it - key else it + key }
-    }
-
-    fun clearAuthorFilter() {
-        _authorFilter.value = emptySet()
-    }
-
-    /**
-     * The rail, laid out: commits with their elapsed-time gaps, month boundaries, named silences,
-     * and the marker showing where the reader's own build sits in the history.
-     */
-    val feedItems: StateFlow<List<org.matrix.vector.manager.data.github.FeedItem>> =
-        combine(_feed, _status, _authorFilter) { feed, status, filter ->
-                // The framework's version when the daemon is up, otherwise this manager's own.
-                // Both are `git rev-list --count origin/master` on the same repository, so either
-                // locates a build on the timeline correctly — and without the fallback the marker
-                // would never appear at all while the daemon is not answering.
-                val installed =
-                    if (status.versionCode > 0) status.versionCode
-                    else org.matrix.vector.manager.BuildConfig.VERSION_CODE.toLong()
-                org.matrix.vector.manager.data.github.FeedLayout.build(
-                    feed.filteredBy(filter),
-                    installed,
-                )
-            }
-            // Off the main thread, and this is not a precaution. `stateIn(viewModelScope, …)`
-            // collects on the main dispatcher, and laying the rail out — filtering, grouping by
-            // month, measuring every gap — is a full pass over an archive that runs to thousands
-            // of commits. On the main thread a filter toggle freezes the very frame that is meant
-            // to acknowledge the touch.
-            .flowOn(Dispatchers.Default)
-            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
-
-    /**
-     * Whether a newer framework build exists, on the channel this device is actually on.
-     *
-     * Refreshed off the back of the status read rather than on its own timer: the version code it
-     * compares against comes from the same daemon call, and asking GitHub before we know what we
-     * are running would compare against zero.
-     */
-    val frameworkUpdate: StateFlow<FrameworkUpdateState> = ServiceLocator.frameworkUpdates.state
-
     /**
      * Re-reads both framework switches from the daemon, and is meant to be called again.
      *
@@ -592,128 +461,12 @@ class HomeViewModel(
         }
     }
 
-    fun refreshFeed(freshness: GitHubRepository.Freshness) {
-        // Claimed before the coroutine starts rather than inside it. A pull-to-refresh that lands
-        // while init's own load is still running would otherwise fetch the same window twice, and
-        // the second answer would overwrite the first for no gain.
-        if (_refreshing.value) return
-        _refreshing.value = true
-        viewModelScope.launch {
-            try {
-                // Loaded first, assigned second, rather than through `MutableStateFlow.update`.
-                // That is a compare-and-set spin loop — it re-invokes its lambda whenever another
-                // writer wins the race — and the lambda here would be a network fetch, an archive
-                // append, a snapshot rewrite and a several-thousand-commit re-parse. Three writers
-                // touch this flow: the window collector, pull-to-refresh and the backfill.
-                val loaded = github.load(freshness)
-                _feed.value = loaded
-                // Any load that asked the network for something settles the debt below, whether or
-                // not the answer came from there in the end.
-                if (freshness != GitHubRepository.Freshness.Cached) _windowChanged.value = false
-            } finally {
-                // Given back even when the load threw. A flag left set spins the indicator for the
-                // life of the process and turns every later pull into a no-op.
-                _refreshing.value = false
-            }
-        }
-    }
-
-    /**
-     * True when the window was changed and nothing has been fetched since.
-     *
-     * Changing "the last six months" to "since the beginning" redraws immediately from what is
-     * already on disk, which for a *narrower* window is the whole answer and for a wider one is as
-     * much of it as has been walked so far. This flag carries the difference: the page says a fetch
-     * would help and leaves the choice to the reader, rather than spending their rate limit the
-     * moment they touch a setting.
-     */
-    private val _windowChanged = MutableStateFlow(false)
-    val windowChanged: StateFlow<Boolean> = _windowChanged.asStateFlow()
-
-    private val _loadingHistory = MutableStateFlow(false)
-    val loadingHistory: StateFlow<Boolean> = _loadingHistory.asStateFlow()
-
-    /**
-     * Reaches further back, when the reader has scrolled far enough to mean it.
-     *
-     * Deliberately driven by scrolling rather than by opening Home. Most people never reach the
-     * bottom of the feed, and walking the whole history for them would spend their share of an
-     * anonymous rate limit on commits they will not look at — and spend it before the part they
-     * will look at can be refreshed. Someone at the end of the list has asked, as plainly as
-     * scrolling can ask.
-     *
-     * Each call fetches a few pages and returns, so the rail grows in steps while the reader keeps
-     * scrolling rather than freezing until the whole history has landed. The count and the
-     * contributor scoreboard are recomputed from the same reload, which is what makes the stats
-     * settle as chunks arrive instead of all at the end.
-     */
-    fun loadMoreHistory() {
-        if (_loadingHistory.value || !_feed.value.hasMoreHistory) return
-        _loadingHistory.value = true
-        viewModelScope.launch {
-            try {
-                val added = runCatching { github.backfill() }.getOrDefault(0)
-                // Reads from disk: the pages just walked are already in the archive, and going
-                // back to GitHub here would spend a request to be told what we have just been
-                // told. The reload happens even when nothing was added, so that a walk which ended
-                // by finding no new commits can clear the invitation to keep scrolling.
-                _feed.value = github.load(GitHubRepository.Freshness.Cached)
-                // Assigned rather than latched. A walk that came back with commits is proof the
-                // network and the rate limit are fine, so it has to be able to clear this as well
-                // as to set it; otherwise one refused walk would leave the rail insisting history
-                // had run out for the rest of the process.
-                _exhausted.value = added == 0
-            } finally {
-                // Given back even when the reload threw, since the guard above reads this flag —
-                // leaving it set would end the rail's history for the life of the process.
-                _loadingHistory.value = false
-            }
-        }
-    }
-
-    /**
-     * True when the last walk came back empty-handed for a reason we cannot distinguish from
-     * failure.
-     *
-     * A refused request and a finished history look the same from here, and retrying a refused one
-     * on every scroll would hammer a rate limit that is already exhausted. This stops the automatic
-     * retries until a walk brings something back; the foot of the feed stays tappable, so a reader
-     * who knows they are back online can ask again — and the walk they ask for is what clears it.
-     */
-    private val _exhausted = MutableStateFlow(false)
-    val historyStalled: StateFlow<Boolean> = _exhausted.asStateFlow()
-
     companion object {
-        /** How often *returning* to Home leaves the feed on what is already on disk. */
-        private const val FEED_PAUSE_PROBABILITY = 0.8f
-
-        /**
-         * True once Home has been built in this process, whatever the feed did about it.
-         *
-         * On the companion because that is exactly the scope wanted — one per process, shared by
-         * every HomeViewModel a session builds, and gone when the host is killed. Volatile because
-         * `init` runs on whichever thread built the ViewModel.
-         */
-        @Volatile private var homeOpenedThisProcess = false
-
-        /**
-         * How many times a day the badge has to be used before it stops explaining itself.
-         *
-         * Five is comfortably more than an accident and less than a sitting spent on that page. The
-         * count resets daily — see SettingsRepository.statusBadgeOpens — so this is not a budget
-         * that runs out for good.
-         */
-        private const val STATUS_BADGE_HINT_OPENS = 5
-
         val Factory =
             object : ViewModelProvider.Factory {
                 @Suppress("UNCHECKED_CAST")
                 override fun <T : ViewModel> create(modelClass: Class<T>): T =
-                    HomeViewModel(
-                        ServiceLocator.daemon,
-                        ServiceLocator.github,
-                    )
-                        as T
+                    HomeViewModel(ServiceLocator.daemon) as T
             }
     }
 }

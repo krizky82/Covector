@@ -1,14 +1,20 @@
 /* Sample libxposed-style native module (native_init contract, NativeAPIEntries version 2).
- * Logs every sqlite3_open_v2 call made by the app the module is scoped to. */
+ * Hooks the Rust `on_log_message` export of libweather_app.so in the app the module is scoped to. */
+#include <stdatomic.h>
 #include <android/log.h>
 #include <dlfcn.h>
 #include <stddef.h>
 #include <stdint.h>
+#include <pthread.h>
+#include <stdio.h>
 #include <string.h>
+#include <unistd.h>
 
-#define TAG "HyosLogger"
-#define LIB_SUFFIX "libsqlite3.so"
-#define SYM "sqlite3_open_v2"
+#define TAG "HyosRustHook"
+#define LIB_SUFFIX "libweather_app.so"
+#define SYM "on_log_message"
+/* Version-specific offset in this device's libweather_app.so; only a proof of concept. */
+#define SYM_OFFSET 0x382734UL
 
 /* Mirror of native/include/core/native_api.h. */
 typedef int (*HookFunType)(void* func, void* replace, void** backup);
@@ -20,18 +26,17 @@ typedef struct {
     UnhookFunType unhookFunc;
 } NativeAPIEntries;
 
-struct sqlite3; /* opaque */
+/* Signature from the app's exported symbol: void(int, const char*, const char*). */
+typedef void (*LogMessageFn)(int, const char*, const char*);
 
 static HookFunType g_hook;
-static int g_hooked;
-static int (*g_orig)(const char*, struct sqlite3**, int, const char*);
+static atomic_int g_hooked;
+static LogMessageFn g_orig;
 
-static int repl(const char* filename, struct sqlite3** ppDb, int flags, const char* zVfs) {
-    __android_log_print(ANDROID_LOG_INFO, TAG, SYM "(%s)", filename ? filename : "(null)");
-    /* g_orig is written by the hook call itself, so it cannot be set before repl may run; if repl
-     * fires in that window (or the hook failed) g_orig is NULL: fail the call, never crash. */
-    if (!g_orig) return 1; /* SQLITE_ERROR; never crash the app */
-    return g_orig(filename, ppDb, flags, zVfs);
+static void repl(int level, const char* a, const char* b) {
+    __android_log_print(ANDROID_LOG_INFO, TAG, SYM "(level=%d, %s | %s)", level,
+                        a ? a : "(null)", b ? b : "(null)");
+    if (g_orig) g_orig(level, a, b); /* never call through a failed hook */
 }
 
 static int ends_with(const char* s, const char* suffix) {
@@ -39,20 +44,54 @@ static int ends_with(const char* s, const char* suffix) {
     return n >= m && strcmp(s + n - m, suffix) == 0;
 }
 
+/* The app loads its Rust library in another linker namespace, so dlsym(handle, ...) from this
+ * module cannot see it. Find the mapping base by name instead and hook by static offset. */
+static uintptr_t lib_base(const char* needle) {
+    FILE* f = fopen("/proc/self/maps", "r");
+    if (!f) return 0;
+    char line[512];
+    uintptr_t base = 0;
+    while (fgets(line, sizeof(line), f)) {
+        unsigned long start, offset;
+        if (sscanf(line, "%lx-%*lx %*4s %lx", &start, &offset) != 2 || offset != 0) continue;
+        if (strstr(line, needle)) { base = (uintptr_t)start; break; }
+    }
+    fclose(f);
+    return base;
+}
+
+static int install_hook(void* target) {
+    if (!target || !g_hook) return 0;
+    if (atomic_exchange(&g_hooked, 1)) return 0;
+    if (g_hook(target, (void*)repl, (void**)&g_orig) != 0) {
+        g_orig = NULL;
+        atomic_store(&g_hooked, 0);
+        __android_log_print(ANDROID_LOG_ERROR, TAG, "hook %s failed", SYM);
+        return 0;
+    }
+    __android_log_print(ANDROID_LOG_INFO, TAG, "hooked %s at %p", SYM, target);
+    return 1;
+}
+
 static void on_library_loaded(const char* name, void* handle) {
-    if (!name || !handle || g_hooked || !ends_with(name, LIB_SUFFIX)) return;
+    if (name && handle) __android_log_print(ANDROID_LOG_INFO, TAG, "loaded %s", name);
+    if (!name || !handle || atomic_load(&g_hooked) || !ends_with(name, LIB_SUFFIX)) return;
     void* target = dlsym(handle, SYM);
     if (!target) {
         __android_log_print(ANDROID_LOG_WARN, TAG, "%s not found in %s", SYM, name);
         return;
     }
-    g_hooked = 1;
-    if (g_hook(target, (void*)repl, (void**)&g_orig) != 0) {
-        g_orig = NULL; /* never call orig after a failed hook */
-        __android_log_print(ANDROID_LOG_ERROR, TAG, "hook %s failed", SYM);
-        return;
+    install_hook(target);
+}
+
+/* native_init runs before the app maps its own Rust library; wait for it in the background. */
+static void* hook_when_mapped(void*) {
+    for (int i = 0; i < 100 && !atomic_load(&g_hooked); ++i) {
+        uintptr_t base = lib_base("libweather_app.so");
+        if (base) install_hook((void*)(base + SYM_OFFSET));
+        usleep(100000);
     }
-    __android_log_print(ANDROID_LOG_INFO, TAG, "hooked %s in %s", SYM, name);
+    return NULL;
 }
 
 __attribute__((visibility("default")))
@@ -60,5 +99,15 @@ NativeOnModuleLoaded native_init(const NativeAPIEntries* entries) {
     if (!entries || entries->version < 2 || !entries->hookFunc) return NULL;
     g_hook = entries->hookFunc;
     __android_log_print(ANDROID_LOG_INFO, TAG, "native_init version=%u", entries->version);
+
+    /* Already-loaded libraries are the common case for the app's own Rust/AOT libs, and the
+     * replay callback misses other linker namespaces. Hook by mapped base as a fallback. */
+    uintptr_t base = lib_base("libweather_app.so");
+    if (base) {
+        install_hook((void*)(base + SYM_OFFSET));
+    } else {
+        pthread_t thread;
+        if (pthread_create(&thread, NULL, hook_when_mapped, NULL) == 0) pthread_detach(thread);
+    }
     return on_library_loaded;
 }
