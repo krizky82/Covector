@@ -41,6 +41,17 @@ public:
     static const ElfImage *GetLinker();
 
     /**
+     * @brief Drops this process's copy of the cached Binder image.
+     *
+     * The Zygisk module parses libbinder in zygote so injected forks inherit it, but a fork that
+     * turns out not to be an injection target has no use for the symbol table. Releasing it here
+     * frees the mapping and debug-symbol buffer before any app code runs; the zygote parent keeps
+     * its own copy because the cache lives in copy-on-write memory. A later GetLibBinder() in this
+     * process would parse again, which is intended only for a child that does inject.
+     */
+    static void ReleaseLibBinder();
+
+    /**
      * @brief Clears the cache for a specific ElfImage object.
      *
      * If the provided pointer matches one of the cached images, that specific cache entry will be cleared,

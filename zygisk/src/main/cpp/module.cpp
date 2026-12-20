@@ -485,6 +485,12 @@ void CovectorModule::postServerSpecialize(const zygisk::ServerSpecializeArgs *ar
 
 void CovectorModule::SetAllowUnload(bool unload) {
     if (api_ && unload) {
+        // Every caller here is a process we are not injecting into. It inherited the libbinder
+        // image parsed in zygote onLoad, and keeping it would expose a symbol table to app-level
+        // scans for no benefit. Drop this child's copy (the zygote parent keeps its own) before
+        // Zygisk unloads us and before any app code runs. No resolved function pointer refers into
+        // the image: BinderCaller keeps raw addresses in libbinder's own text.
+        ElfSymbolCache::ReleaseLibBinder();
         LOGD("Allowing Zygisk to unload module library.");
         api_->setOption(zygisk::DLCLOSE_MODULE_LIBRARY);
 

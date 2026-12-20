@@ -56,6 +56,11 @@ const ElfImage *ElfSymbolCache::GetLibBinder() {
     return g_binder_image.get();
 }
 
+void ElfSymbolCache::ReleaseLibBinder() {
+    std::lock_guard<std::mutex> lock(g_binder_mutex);
+    g_binder_image.reset();
+}
+
 const ElfImage *ElfSymbolCache::GetLinker() {
     if (g_linker_image) {
         return g_linker_image.get();
