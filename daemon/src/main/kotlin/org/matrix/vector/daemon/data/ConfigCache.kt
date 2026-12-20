@@ -43,6 +43,24 @@ object ConfigCache {
   /** The packages [modulePackage] claims, or null when it does not fix its scope. */
   fun staticScopeOf(modulePackage: String): Set<String>? = staticScopes[modulePackage]
 
+  // Derived index for a module identifying itself by caller uid. A rebuild publishes a brand-new
+  // modules map, so identity is the invalidation signal; appId is not mutated after publication.
+  // The volatile pair means a reader sees either the old map with its old index or the complete new
+  // pair, never a half-built index. Two threads racing to rebuild on a swap compute the same result.
+  @Volatile private var moduleIndex: Pair<Map<String, LoadedModule>, Map<Int, LoadedModule>>? = null
+
+  private fun indexFor(modules: Map<String, LoadedModule>): Map<Int, LoadedModule> {
+    val cached = moduleIndex
+    if (cached?.first === modules) return cached.second
+    val index = HashMap<Int, LoadedModule>(modules.size)
+    modules.values.forEach { module ->
+      // Preserve the first-wins choice of the scan this replaces if two modules share an app id.
+      if (!index.containsKey(module.appId)) index[module.appId] = module
+    }
+    moduleIndex = modules to index
+    return index
+  }
+
   private val cacheUpdateChannel = Channel<Unit>(Channel.CONFLATED)
 
   // Held for the whole of a rebuild, so that only one runs at a time. The channel serialises the
@@ -494,8 +512,7 @@ object ConfigCache {
     return state.scopes[ProcessScope(processName, uid)] ?: emptyList()
   }
 
-  fun getModuleByUid(uid: Int): LoadedModule? =
-      state.modules.values.firstOrNull { it.appId == uid % PER_USER_RANGE }
+  fun getModuleByUid(uid: Int): LoadedModule? = indexFor(state.modules)[uid % PER_USER_RANGE]
 
   /**
    * A module's device-protected data directory, found by looking rather than by assuming user 0.
