@@ -6,6 +6,8 @@
 #include <sys/wait.h>
 #include <unistd.h>
 
+#include <cstdio>
+#include <cstring>
 #include <string>
 
 #include "logging.h"
@@ -20,15 +22,49 @@ struct UniqueFd {
     operator int() const { return fd; }
 };
 
-extern "C" JNIEXPORT void JNICALL Java_org_matrix_vector_daemon_env_Dex2OatServer_doMountNative(
+// Mount targets come from Java strings, but this code runs as root after setns(). Only the APEX
+// dex2oat paths the daemon itself discovers are legitimate; never mount over an arbitrary path.
+static bool AllowedMountTarget(const char *p) {
+    if (!p || p[0] != '/' || strstr(p, "..")) return false;
+    static const char *targets[] = {"/apex/com.android.runtime/bin/dex2oat",
+                                    "/apex/com.android.runtime/bin/dex2oatd",
+                                    "/apex/com.android.runtime/bin/dex2oat64",
+                                    "/apex/com.android.runtime/bin/dex2oatd64",
+                                    "/apex/com.android.art/bin/dex2oat32",
+                                    "/apex/com.android.art/bin/dex2oatd32",
+                                    "/apex/com.android.art/bin/dex2oat64",
+                                    "/apex/com.android.art/bin/dex2oatd64"};
+    for (const char *t : targets) {
+        if (strcmp(p, t) == 0) return true;
+    }
+    return false;
+}
+
+static void DeleteInliningProperty() {
+    pid_t p = fork();
+    if (p == 0) {
+        execlp("resetprop", "resetprop", "--delete", "dalvik.vm.dex2oat-flags", nullptr);
+        _exit(0);  // best effort: a missing property is not a mount failure
+    }
+    if (p > 0) waitpid(p, nullptr, 0);
+}
+
+extern "C" JNIEXPORT jboolean JNICALL Java_org_matrix_vector_daemon_env_Dex2OatServer_doMountNative(
     JNIEnv *env, jobject, jboolean enabled, jstring r32, jstring d32, jstring r64, jstring d64) {
     char dex2oat32[PATH_MAX] = {}, dex2oat64[PATH_MAX] = {};  // 32-bit wrapper is not shipped (arm64-only build)
-    if (realpath("bin/dex2oat32", dex2oat32) == nullptr) {
+    // The daemon's CWD is the module dir at boot, but never assume it: a manual start can run from
+    // anywhere, and mounting from an empty buffer would be a silent failure.
+    const char *module_root = "/data/adb/modules/zygisk_covector";
+    char src32[PATH_MAX], src64[PATH_MAX];
+    snprintf(src32, sizeof(src32), "%s/bin/dex2oat32", module_root);
+    snprintf(src64, sizeof(src64), "%s/bin/dex2oat64", module_root);
+    if (realpath(src32, dex2oat32) == nullptr) {
         LOGW("no bin/dex2oat32 (arm64-only build)");
         r32 = d32 = nullptr;
     }
-    if (realpath("bin/dex2oat64", dex2oat64) == nullptr) {
-        PLOGE("resolve realpath for bin/dex2oat64");
+    if (realpath(src64, dex2oat64) == nullptr) {
+        PLOGE("resolve realpath for %s", src64);
+        r64 = d64 = nullptr;
     }
 
     const char *r32p = r32 ? env->GetStringUTFChars(r32, nullptr) : nullptr;
@@ -37,8 +73,11 @@ extern "C" JNIEXPORT void JNICALL Java_org_matrix_vector_daemon_env_Dex2OatServe
     const char *d64p = d64 ? env->GetStringUTFChars(d64, nullptr) : nullptr;
 
     pid_t pid = fork();
+    jboolean ok = JNI_FALSE;
     if (pid > 0) {  // Parent process
-        waitpid(pid, nullptr, 0);
+        int status = 0;
+        while (waitpid(pid, &status, 0) < 0 && errno == EINTR) {}
+        ok = (WIFEXITED(status) && WEXITSTATUS(status) == 0) ? JNI_TRUE : JNI_FALSE;
 
         // Safely release JNI strings in the parent
         if (r32p) env->ReleaseStringUTFChars(r32, r32p);
@@ -46,43 +85,67 @@ extern "C" JNIEXPORT void JNICALL Java_org_matrix_vector_daemon_env_Dex2OatServe
         if (r64p) env->ReleaseStringUTFChars(r64, r64p);
         if (d64p) env->ReleaseStringUTFChars(d64, d64p);
     } else if (pid == 0) {  // Child process
+        // The Java daemon runs with euid 1000 (real/saved uid 0), which clears its effective
+        // capabilities. Restoring euid 0 in the child puts CAP_SYS_ADMIN back without changing the
+        // parent, so setns() and mount() can actually work.
+        if (seteuid(0) != 0) {
+            PLOGE("seteuid(0) for dex2oat wrapper");
+            exit(1);
+        }
         UniqueFd ns(open("/proc/1/ns/mnt", O_RDONLY));
-        if (ns >= 0) {
-            setns(ns, CLONE_NEWNS);
+        if (ns < 0 || setns(ns, CLONE_NEWNS) != 0) {
+            PLOGE("setns(/proc/1/ns/mnt) for dex2oat wrapper");
+            exit(1);
         }
 
         if (enabled) {
             LOGI("Enable dex2oat wrapper");
-            if (r32p) {
-                mount(dex2oat32, r32p, nullptr, MS_BIND, nullptr);
-                mount(nullptr, r32p, nullptr, MS_BIND | MS_REMOUNT | MS_RDONLY, nullptr);
-            }
-            if (d32p) {
-                mount(dex2oat32, d32p, nullptr, MS_BIND, nullptr);
-                mount(nullptr, d32p, nullptr, MS_BIND | MS_REMOUNT | MS_RDONLY, nullptr);
-            }
-            if (r64p) {
-                mount(dex2oat64, r64p, nullptr, MS_BIND, nullptr);
-                mount(nullptr, r64p, nullptr, MS_BIND | MS_REMOUNT | MS_RDONLY, nullptr);
-            }
-            if (d64p) {
-                mount(dex2oat64, d64p, nullptr, MS_BIND, nullptr);
-                mount(nullptr, d64p, nullptr, MS_BIND | MS_REMOUNT | MS_RDONLY, nullptr);
-            }
-            execlp("resetprop", "resetprop", "--delete", "dalvik.vm.dex2oat-flags", nullptr);
+            if (!AllowedMountTarget(r32p)) r32p = nullptr;
+            if (!AllowedMountTarget(d32p)) d32p = nullptr;
+            if (!AllowedMountTarget(r64p)) r64p = nullptr;
+            if (!AllowedMountTarget(d64p)) d64p = nullptr;
+            auto bind_ro = [](const char* src, const char* dst) {
+                if (mount(src, dst, nullptr, MS_BIND, nullptr) != 0) {
+                    LOGE("bind mount %s -> %s failed with %d: %s", src, dst, errno, strerror(errno));
+                    return false;
+                }
+                if (mount(nullptr, dst, nullptr, MS_BIND | MS_REMOUNT | MS_RDONLY, nullptr) != 0) {
+                    LOGE("remount ro %s failed with %d: %s", dst, errno, strerror(errno));
+                    return false;
+                }
+                return true;
+            };
+            if (r32p && !bind_ro(dex2oat32, r32p)) exit(1);
+            if (d32p && !bind_ro(dex2oat32, d32p)) exit(1);
+            if (r64p && !bind_ro(dex2oat64, r64p)) exit(1);
+            if (d64p && !bind_ro(dex2oat64, d64p)) exit(1);
+            DeleteInliningProperty();
+            exit(0);
         } else {
             LOGI("Disable dex2oat wrapper");
-            if (r32p) umount(r32p);
-            if (d32p) umount(d32p);
-            if (r64p) umount(r64p);
-            if (d64p) umount(d64p);
-            execlp("resetprop", "resetprop", "dalvik.vm.dex2oat-flags", "--inline-max-code-units=0",
-                   nullptr);
+            if (!AllowedMountTarget(r32p)) r32p = nullptr;
+            if (!AllowedMountTarget(d32p)) d32p = nullptr;
+            if (!AllowedMountTarget(r64p)) r64p = nullptr;
+            if (!AllowedMountTarget(d64p)) d64p = nullptr;
+            int unmount_failed = 0;
+            if (r32p && umount(r32p) != 0) unmount_failed = 1;
+            if (d32p && umount(d32p) != 0) unmount_failed = 1;
+            if (r64p && umount(r64p) != 0) unmount_failed = 1;
+            if (d64p && umount(d64p) != 0) unmount_failed = 1;
+            if (unmount_failed) {
+                LOGE("could not unmount every dex2oat wrapper; state may not match the device");
+                exit(1);
+            }
+            // The global inlining flag is a well-known framework fingerprint. Fail open instead:
+            // no wrapper and no property, so hooking loses some compiled methods but the device
+            // carries no marker an app can read.
+            DeleteInliningProperty();
+            exit(0);
         }
 
-        PLOGE("Failed to resetprop");
         exit(1);
     }
+    return ok;
 }
 
 static int setsockcreatecon_raw(const char *context) {

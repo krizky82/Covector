@@ -23,7 +23,7 @@ import org.matrix.vector.daemon.data.HyosSelection
 import org.matrix.vector.daemon.system.getPackageInfoCompat
 import org.matrix.vector.daemon.system.packageManager
 
-private const val TAG = "VectorHyosServer"
+private const val TAG = "Server"
 
 /**
  * The whole exchange (read request, look up, extract, reply) finishes or is cut off in this.
@@ -54,17 +54,35 @@ private const val MAX_CLIENTS = 8
 object HyosSocketServer {
 
   @Volatile private var isRunning = false
+
+  // Exposed to CovectorService for the HyperOS status API. Written from the listener thread or the
+  // config writer, read from a binder thread.
+  @Volatile var startAttempted: Boolean = false
+    private set
+  @Volatile var listening: Boolean = false
+    private set
+  @Volatile var failed: Boolean = false
+    private set
+  @Volatile var snapshotValid: Boolean = false
+    private set
+
+  fun markSnapshot(valid: Boolean) {
+    snapshotValid = valid
+  }
+
   private val activeClients = AtomicInteger(0)
 
   private val watchdog: ScheduledExecutorService by lazy {
     Executors.newSingleThreadScheduledExecutor { r ->
-      Thread(r, "VectorHyosWatchdog").apply { isDaemon = true }
+      Thread(r, "watchdog").apply { isDaemon = true }
     }
   }
 
   fun start() {
     if (isRunning) return
     isRunning = true
+    startAttempted = true
+    failed = false
 
     val serverThread = Thread {
       // Held outside the loop so GC cannot close them under us.
@@ -85,6 +103,7 @@ object HyosSocketServer {
         watchdog // created here, from a thread holding the daemon's startup credentials
 
         Log.i(TAG, "HyperOS module server started at $path")
+        listening = true
 
         while (!Thread.currentThread().isInterrupted) {
           val client =
@@ -98,8 +117,10 @@ object HyosSocketServer {
           dispatch(client)
         }
       } catch (e: Throwable) {
+        failed = true
         Log.e(TAG, "HyperOS module server failed; HyperOS modules will not load", e)
       } finally {
+        listening = false
         runCatching { server?.close() }
         runCatching { rootSocket?.close() }
         if (socketFile?.exists() == true) socketFile.delete()
@@ -108,7 +129,7 @@ object HyosSocketServer {
       }
     }
 
-    serverThread.name = "VectorHyosListener"
+    serverThread.name = "listener"
     serverThread.priority = Thread.NORM_PRIORITY
     serverThread.start()
   }
@@ -133,7 +154,7 @@ object HyosSocketServer {
                   activeClients.decrementAndGet()
                 }
               },
-              "VectorHyosClient")
+              "client")
           .start()
     } catch (t: Throwable) {
       activeClients.decrementAndGet()

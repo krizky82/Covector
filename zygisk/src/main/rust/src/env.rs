@@ -5,12 +5,11 @@ use std::os::fd::{OwnedFd, RawFd};
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use crate::protocol::DAEMON_SOCKET_PATH;
+use crate::protocol::{daemon_socket_path, state_root};
 use crate::sys;
 
 pub type Job = Box<dyn FnOnce() + Send + 'static>;
 
-pub const DEFAULT_STATE_DIR: &str = "/data/adb/vector/hyos";
 
 // Timeout budget (all bounded; see also the loader's recv timeout in loader.h and the daemon's
 // EXCHANGE_TIMEOUT_MS in HyosSocketServer.kt):
@@ -45,6 +44,9 @@ pub struct Env {
     pub wait_exit: Option<Arc<dyn Fn(i32, i32) + Send + Sync>>,
     /// Test-only: replaces SO_PEERCRED (`None` result = failure).
     pub peer_cred_override: Option<Arc<dyn Fn(RawFd) -> Option<(u32, i32)> + Send + Sync>>,
+    /// Test-only: replaces the daemon-side SO_PEERCRED check. The real companion requires the daemon
+    /// socket peer to be root; tests over socketpairs substitute their own identity.
+    pub daemon_peer_cred_override: Option<Arc<dyn Fn(RawFd) -> Option<(u32, i32)> + Send + Sync>>,
     /// Runs a crash-watcher job. `None`: a detached thread.
     pub spawn_watcher: Option<Arc<dyn Fn(Job) + Send + Sync>>,
     /// Runs one connection handler; returns false if it could not be started (the job is then
@@ -56,6 +58,9 @@ pub struct Env {
     pub kill_fn: Option<Arc<dyn Fn(i32, i32) -> i32 + Send + Sync>>,
     /// Relabels a memfd library fd (never called for APK-backed entries). `None`: the real relabel.
     pub label_lib_fd: Option<Arc<dyn Fn(RawFd, &str) + Send + Sync>>,
+    /// Signals a hung app through a uid-verified pidfd. `None` result from the hook: pidfd is
+    /// unavailable and the caller must fall back to the re-checked kill_fn.
+    pub kill_verified_fn: Option<Arc<dyn Fn(i32, u32) -> Option<bool> + Send + Sync>>,
 
     pub app_read_timeout_ms: i32,
     pub daemon_timeout_ms: i32,
@@ -77,18 +82,20 @@ impl Env {
     /// The real daemon socket, /proc based liveness, pidfd watching, detached threads.
     pub fn production() -> Env {
         Env {
-            state_dir: PathBuf::from(DEFAULT_STATE_DIR),
-            connect_daemon: Arc::new(|| sys::connect_unix(DAEMON_SOCKET_PATH, DAEMON_BUDGET_MS)),
+            state_dir: PathBuf::from(state_root()),
+            connect_daemon: Arc::new(|| sys::connect_unix(&daemon_socket_path(), DAEMON_BUDGET_MS)),
             now_ms: Arc::new(sys::wall_ms),
             mono_ms: None,
             pid_alive: Arc::new(sys::pid_alive),
             sleep_ms: Arc::new(|ms| std::thread::sleep(std::time::Duration::from_millis(ms.max(0) as u64))),
             wait_exit: Some(Arc::new(sys::wait_exit)),
             peer_cred_override: None,
+            daemon_peer_cred_override: None,
             spawn_watcher: None,
             spawn: None,
             pid_uid_fn: Some(Arc::new(sys::pid_uid)),
             kill_fn: Some(Arc::new(sys::kill)),
+            kill_verified_fn: Some(Arc::new(sys::kill_verified)),
             label_lib_fd: None,
             app_read_timeout_ms: APP_READ_MS,
             daemon_timeout_ms: DAEMON_BUDGET_MS,

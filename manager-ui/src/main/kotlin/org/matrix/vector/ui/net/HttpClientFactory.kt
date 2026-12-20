@@ -16,7 +16,7 @@ import okhttp3.OkHttpClient
  *   GitHub's conditional requests cheap: a `304 Not Modified` does not count against the 60
  *   requests/hour an unauthenticated client gets, so revalidation is effectively free.
  * - **DNS over HTTPS, as a fallback rather than a replacement.** Users on censored networks cannot
- *   resolve the module repository or GitHub over plain DNS. See [VectorDns] for why it must never
+ *   resolve the module repository or GitHub over plain DNS. See [CovectorDns] for why it must never
  *   be the only path: a network that blocks Cloudflare as well would then leave the Store
  *   permanently empty.
  */
@@ -32,7 +32,7 @@ object HttpClientFactory {
      * the only thing that knows whether DoH is actually working, the settings sheet reports that,
      * and a cast back from the `Dns` interface would be a promise that nothing checks.
      */
-    class NetStack(val client: OkHttpClient, val dns: VectorDns)
+    class NetStack(val client: OkHttpClient, val dns: CovectorDns)
 
     fun create(context: Context, settings: NetworkSettings): NetStack {
         // OkHttp's Android artifact ships the public suffix list as an *asset* and reaches it
@@ -63,7 +63,7 @@ object HttpClientFactory {
         // and the shared client — with its connection pool and its disk cache — is never rebuilt.
         // `base` is passed in as the bootstrap client because a DoH client must not itself resolve
         // through DoH.
-        val dns = VectorDns(settings, base)
+        val dns = CovectorDns(settings, base)
         return NetStack(base.newBuilder().dns(dns).build(), dns)
     }
 }

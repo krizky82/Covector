@@ -31,12 +31,16 @@ import org.matrix.vector.ipc.IManagerService
 import org.matrix.vector.ipc.ModuleLoadFailure
 import org.matrix.vector.ipc.ScopeEntry
 import org.matrix.vector.daemon.BuildConfig
-import org.matrix.vector.daemon.VectorDaemon
+import org.matrix.vector.daemon.CovectorDaemon
 import org.matrix.vector.daemon.data.ConfigCache
 import org.matrix.vector.daemon.data.FileSystem
+import org.matrix.vector.daemon.data.HyosModules
 import org.matrix.vector.daemon.data.ModuleDatabase
 import org.matrix.vector.daemon.data.PreferenceStore
 import org.matrix.vector.daemon.env.Dex2OatServer
+import org.matrix.vector.daemon.env.HyosProtocol
+import org.matrix.vector.daemon.env.HyosRuntimeStatus
+import org.matrix.vector.daemon.env.HyosSocketServer
 import org.matrix.vector.daemon.env.LogcatMonitor
 import org.matrix.vector.daemon.system.*
 import org.matrix.vector.daemon.utils.InstallerVerifier
@@ -46,7 +50,7 @@ import org.matrix.vector.daemon.utils.applyXspaceWorkaround
 import org.matrix.vector.daemon.utils.getRealUsers
 import rikka.parcelablelist.ParcelableListSlice
 
-private const val TAG = "VectorManagerService"
+private const val TAG = "CovectorManagerService"
 
 object ManagerService : IManagerService.Stub() {
 
@@ -348,7 +352,7 @@ object ManagerService : IManagerService.Stub() {
         .getOrDefault(false)
   }
 
-  override fun softReboot() = VectorDaemon.softReboot()
+  override fun softReboot() = CovectorDaemon.softReboot()
 
   /**
    * The flashed manager APK, verified, for the manager to install as an ordinary app.
@@ -619,4 +623,24 @@ object ManagerService : IManagerService.Stub() {
           start()
         }
   }
+
+  override fun getHyperOSRuntimeState(): Int =
+      HyosRuntimeStatus.stateOf(
+          attempted = HyosSocketServer.startAttempted,
+          listening = HyosSocketServer.listening,
+          failed = HyosSocketServer.failed,
+          snapshotValid = HyosSocketServer.snapshotValid,
+          tokenReady = HyosProtocol.token != HyosProtocol.DEFAULT_TOKEN,
+      )
+
+  override fun getHyperOSScopedAppCount(): Int =
+      if (getHyperOSRuntimeState() == HyosRuntimeStatus.READY) HyosModules.scopedAppCount() else -1
+
+  override fun getHyperOSHookPackages(): Array<String> =
+      if (getHyperOSRuntimeState() != HyosRuntimeStatus.READY) {
+        emptyArray()
+      } else {
+        runCatching { HyosModules.hookedPackages().toTypedArray() }
+            .getOrElse { Log.w(TAG, "HyperOS hook packages unavailable", it); emptyArray() }
+      }
 }

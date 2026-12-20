@@ -1,5 +1,10 @@
 # HyperOS native_init Runtime Rework Implementation Plan
 
+> **Implementation note (2026-12-18):** the shipped code supersedes two details below — the companion
+> is now Rust (`zygisk/src/main/rust`, replacing `hyos/companion.cpp`), and the wire magic is `VXH2`
+> (`kMagic = 0x32485856`), not `VXH1`. An on-disk scope snapshot and `kAck` were also added. Read the
+> source for the current contract; this plan is the design history.
+
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
 **Goal:** Make the HyperOS runtime (hyos_spawner apps, no ART, via Zygisk Next API) load the `native_init` libraries of ordinary Xposed modules scoped to the app, with the libxposed `native_init(NativeAPIEntries*)` contract, replacing the custom `vxh_*` module type from commit a2f30fb.

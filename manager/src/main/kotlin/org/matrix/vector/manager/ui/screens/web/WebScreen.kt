@@ -55,7 +55,7 @@ import androidx.webkit.WebViewFeature
 import org.matrix.vector.manager.R
 
 /**
- * GitHub, inside Vector.
+ * GitHub, inside Covector.
  *
  * Handing a link to an external browser is a jarring context switch, and doubly so parasitically:
  * the app the system knows about is the shell process, so the user leaves something that does not
@@ -66,7 +66,7 @@ import org.matrix.vector.manager.R
  *
  * **The page must be in the app's theme, not the system's.** A `WebView` sets
  * `prefers-color-scheme` from the theme of the context it was constructed with, which resolves
- * through that context's configuration — so with the activity's own context, Vector in light mode
+ * through that context's configuration — so with the activity's own context, Covector in light mode
  * on a dark-themed phone renders a black GitHub page under a white app bar. The WebView is built
  * against a configuration context whose night bit is forced to match the Compose theme instead, and
  * algorithmic darkening is allowed so that sites with no dark mode of their own are darkened rather

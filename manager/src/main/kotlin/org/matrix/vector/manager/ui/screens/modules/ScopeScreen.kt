@@ -105,6 +105,7 @@ import org.matrix.vector.manager.R
 import org.matrix.vector.manager.data.model.AppInfo
 import org.matrix.vector.manager.di.ServiceLocator
 import org.matrix.vector.ui.AppIcon
+import org.matrix.vector.ui.HyperOSPill
 import org.matrix.vector.ui.SnackbarTone
 import org.matrix.vector.ui.SharedSnackbarHost
 import org.matrix.vector.ui.show
@@ -994,6 +995,7 @@ private fun AppRow(
                     style = Mono,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
+                if (app.isHyperOSHooked) HyperOSPill()
                 if (origin != ScopeOrigin.Chosen) {
                     Text(
                         text = stringResource(origin.labelRes()),

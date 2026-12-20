@@ -112,7 +112,7 @@ private:
     // Recovers the base address from /proc/self/maps, for modules the linker does not enumerate.
     bool findModuleBase();
     // Parses the main ELF headers from a given header pointer.
-    void parseHeaders(ElfW(Ehdr) * header);
+    void parseHeaders(ElfW(Ehdr) * header, size_t image_size);
     // Decompresses the .gnu_debugdata section if it exists.
     bool decompressGnuDebugData();
 

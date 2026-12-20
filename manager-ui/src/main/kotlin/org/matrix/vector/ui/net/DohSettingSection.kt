@@ -18,7 +18,7 @@ import org.matrix.vector.ui.ToggleRow
  * The Network section of a settings sheet: the DoH switch and, beneath it, what the last lookup
  * actually did.
  *
- * Shared so Vector and LSPatch present name resolution identically. A host supplies its
+ * Shared so Covector and LSPatch present name resolution identically. A host supplies its
  * [NetworkSettings] and the [DohStatus] flow of its own resolver (each app owns one client, one
  * resolver); this renders the switch and the status.
  *

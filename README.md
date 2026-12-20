@@ -1,8 +1,8 @@
 <div align="center">
 
-# Vector Framework
+# Covector Framework
 
-**A high-performance ART hooking framework for modern Android**
+**A high-performance ART hooking framework for modern Android** (rebranded fork of Vector)
 
 [![Build](https://img.shields.io/github/actions/workflow/status/JingMatrix/Vector/core.yml?branch=master&event=push&logo=github&label=Build)](https://github.com/JingMatrix/Vector/actions/workflows/core.yml?query=event%3Apush+branch%3Amaster+is%3Acompleted)
 [![Crowdin](https://img.shields.io/badge/Localization-Crowdin-blueviolet?logo=Crowdin)](https://crowdin.com/project/lsposed_jingmatrix)

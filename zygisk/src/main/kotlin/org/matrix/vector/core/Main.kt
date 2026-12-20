@@ -10,9 +10,9 @@ import org.matrix.vector.GrapheneDclHooker
 import org.matrix.vector.ParasiticManagerHooker
 import org.matrix.vector.ParasiticManagerSystemHooker
 import org.matrix.vector.Startup
-import org.matrix.vector.impl.core.VectorServiceClient
+import org.matrix.vector.impl.core.CovectorServiceClient
 
-/** Main entry point for the Java-side loader, invoked via JNI from the Vector Zygisk module. */
+/** Main entry point for the Java-side loader, invoked via JNI from the Covector Zygisk module. */
 object Main {
 
     /**
@@ -46,10 +46,10 @@ object Main {
         Startup.initXposed(isSystem, niceName, appDir, appService)
 
         // Configure logging levels from the service client
-        runCatching { Log.muted = VectorServiceClient.isLogMuted }
+        runCatching { Log.muted = CovectorServiceClient.isLogMuted }
             .onFailure { t -> Utils.logE("Failed to configure logs from service", t) }
 
-        // Check if this process is the designated Vector Manager.
+        // Check if this process is the designated Covector Manager.
         if (niceName == BuildConfig.ManagerPackageName) {
             ParasiticManagerHooker.isParasitic = Process.myUid() == BuildConfig.HostPackageUid
             val type = if (ParasiticManagerHooker.isParasitic) "parasitic" else "user-installed"
@@ -60,7 +60,7 @@ object Main {
         }
 
         // Standard Xposed module loading for third-party apps
-        Utils.logV("Loading Vector/Xposed for $niceName (UID: ${Process.myUid()})")
+        Utils.logV("Loading Covector/Xposed for $niceName (UID: ${Process.myUid()})")
         Startup.bootstrapXposed(isSystem && isLateInject)
     }
 }

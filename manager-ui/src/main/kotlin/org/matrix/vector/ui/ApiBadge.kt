@@ -18,7 +18,7 @@ import androidx.compose.ui.unit.sp
  * passes `"?"` for [value] and `incompatible = true`, which keeps the badge the same shape while the
  * missing number reads as missing rather than as a different kind of thing.
  *
- * Model-agnostic on purpose: Vector maps a module's declared API into ([label], [value]); LSPatch
+ * Model-agnostic on purpose: Covector maps a module's declared API into ([label], [value]); LSPatch
  * passes its own text. Both get one badge instead of two that drift apart.
  */
 @Composable

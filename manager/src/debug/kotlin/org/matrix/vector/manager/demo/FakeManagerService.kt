@@ -30,7 +30,7 @@ import org.matrix.vector.manager.data.model.versionCodeCompat
  * Anything the scenario does not have an opinion about is delegated to the real daemon when one is
  * connected, so the module list, the app list and the logs stay real while the framework's health
  * is a lie. With no daemon present the delegating calls return empties rather than throwing, so the
- * demo is still usable on a device with no Vector installed.
+ * demo is still usable on a device with no Covector installed.
  *
  * Subclassing `Stub()` rather than proxying the interface is deliberate on both counts: DaemonClient
  * checks `asBinder().isBinderAlive`, which only a real Binder answers — and a new AIDL method breaks
@@ -85,6 +85,12 @@ class FakeManagerService(
 
     override fun getDex2OatWrapperState(): Int = scenario.dex2OatWrapperState
 
+    override fun getHyperOSRuntimeState(): Int = IManagerService.HYOS_READY
+
+    override fun getHyperOSScopedAppCount(): Int = 3
+
+    override fun getHyperOSHookPackages(): Array<String> = emptyArray()
+
     override fun getLibxposedApiVersion(): Int =
         scenario.libxposedApiVersion.takeIf { it != DemoScenario.PASS_THROUGH }
             ?: real?.libxposedApiVersion
@@ -129,7 +135,7 @@ class FakeManagerService(
                         say("- Target: $zipPath")
                         say("- Extracting module files")
                         say("- Device is arm64-v8a API 36")
-                        say("- Installing Vector")
+                        say("- Installing Covector")
                         say("- Setting permissions")
                         say("- Done. Reboot to apply.")
                         runCatching { receiver.onFinished(0) }
@@ -138,7 +144,7 @@ class FakeManagerService(
                         say("- Target: $zipPath")
                         say("- Extracting module files")
                         say("- Device is arm64-v8a API 36")
-                        say("- Installing Vector")
+                        say("- Installing Covector")
                         say("! Failed to copy zygisk binary: No space left on device")
                         runCatching { receiver.onFinished(1) }
                     }

@@ -33,7 +33,7 @@ import org.matrix.vector.daemon.system.ProcessFreezer
 import org.matrix.vector.daemon.system.PER_USER_RANGE
 import org.matrix.vector.daemon.system.activityManager
 
-private const val TAG = "VectorModuleAppService"
+private const val TAG = "CovectorModuleAppService"
 
 /**
  * A module's service as its own **app** sees it — libxposed's `IXposedService`.
@@ -358,7 +358,7 @@ class ModuleAppService(private val loadedModule: LoadedModule) : IXposedService.
           // the error lands in the runCatching below and reads as an ordinary failed delivery.
           val provider =
               if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                activityManager?.getContentProviderExternal(authority, userId, token, "vector")
+                activityManager?.getContentProviderExternal(authority, userId, token, "covector")
               } else {
                 activityManager?.getContentProviderExternal(authority, userId, token)
               }?.provider

@@ -158,6 +158,8 @@ dependencies {
     implementation(libs.bundles.compose)
 
     implementation(libs.coil.compose)
+    // Liquid-glass backdrop (refraction/blur/vibrancy) drawn in Compose, for the floating tab.
+    implementation(libs.kyant.backdrop)
     implementation(libs.coil.network.okhttp)
 
     // Tooling dependencies, debug builds only, for UI previews.

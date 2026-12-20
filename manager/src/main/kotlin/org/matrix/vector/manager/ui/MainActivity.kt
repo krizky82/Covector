@@ -13,7 +13,7 @@ import org.matrix.vector.manager.ui.navigation.DeepLink
 import org.matrix.vector.manager.ui.screens.splash.SplashGate
 import org.matrix.vector.manager.ui.theme.LocalizedContent
 import org.matrix.vector.manager.ui.theme.LocalizedOverlay
-import org.matrix.vector.manager.ui.theme.VectorTheme
+import org.matrix.vector.manager.ui.theme.CovectorTheme
 import org.matrix.vector.ui.LocalDialogLocalizer
 import org.matrix.vector.ui.watchSecondaryButton
 
@@ -46,7 +46,7 @@ class MainActivity : ComponentActivity() {
         ServiceLocator.prefetch()
 
         // The launcher copies the label and icon when the shortcut is pinned and keeps its copy, so
-        // a pinned shortcut otherwise represents Vector with whatever build pinned it for as long
+        // a pinned shortcut otherwise represents Covector with whatever build pinned it for as long
         // as
         // it lives. A no-op unless one is pinned, and unless this manager is the parasitic one.
         LaunchShortcut.update(this)
@@ -83,7 +83,7 @@ class MainActivity : ComponentActivity() {
                 CompositionLocalProvider(
                     LocalDialogLocalizer provides { content -> LocalizedOverlay(content) }
                 ) {
-                    VectorTheme { SplashGate { VectorApp() } }
+                    CovectorTheme { SplashGate { CovectorApp() } }
                 }
             }
         }

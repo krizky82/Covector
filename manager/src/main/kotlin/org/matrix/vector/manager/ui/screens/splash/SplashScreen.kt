@@ -37,7 +37,7 @@ private const val ANIMATION_MS = 800L
 private const val DAEMON_TIMEOUT_MS = 2_500L
 
 /**
- * The Winged Victory, fading and scaling in — Vector, from *Victoria*.
+ * The Winged Victory, fading and scaling in — Covector, from *Victoria*.
  *
  * The handover is gated on the daemon rather than on a fixed timer, because arriving at Home before
  * the binder is up shows "Not Activated" on a device that is activated. [DAEMON_TIMEOUT_MS] is the

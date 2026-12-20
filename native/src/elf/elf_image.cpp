@@ -6,6 +6,8 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
+#include <cstdint>
+#include <cstdio>
 #include <cstring>
 #include <string>
 #include <string_view>
@@ -21,6 +23,79 @@ namespace {
 template <typename T>
 inline T PtrOffset(void *base, ptrdiff_t offset) {
     return reinterpret_cast<T>(reinterpret_cast<uintptr_t>(base) + offset);
+}
+
+// The installer replaces the token with the per-install secret and creates this directory. Apps
+// fork from a process that has already read the cache, so they pay one mmap/read instead of an XZ
+// decompression of the same 2 MB section on every start.
+constexpr size_t kMaxDebugImage = 64u * 1024u * 1024u;
+// Volatile reads keep the installer's byte patch from being optimized into stale immediates.
+const char *InstallToken() {
+    static const char storage[] = "5291374ceda0aef7c5d86cd2a4f6a3ac";
+    const char *volatile p = storage;
+    return p;
+}
+const char *DebugCacheDir() {
+    static const char storage[] = "/data/misc/5291374ceda0aef7c5d86cd2a4f6a3ac/elf";
+    const char *volatile p = storage;
+    return p;
+}
+
+struct alignas(8) DebugCacheHeader {
+    char magic[4];
+    uint32_t version;
+    uint64_t key;
+    uint64_t size;
+};
+
+uint64_t HashBytes(const uint8_t *p, size_t n, uint64_t h) {
+    for (size_t i = 0; i < n; ++i) {
+        h ^= p[i];
+        h *= 1099511628211ULL;
+    }
+    return h;
+}
+
+bool ValidDebugImage(const std::string &v) {
+    if (v.size() <= sizeof(ElfW(Ehdr)) || memcmp(v.data(), ELFMAG, SELFMAG) != 0) return false;
+    const auto *eh = reinterpret_cast<const ElfW(Ehdr) *>(v.data());
+    return eh->e_ident[EI_CLASS] == ELFCLASS64 && eh->e_version == EV_CURRENT;
+}
+
+bool ReadDebugCache(uint64_t key, std::string *out) {
+    char name[160];
+    snprintf(name, sizeof(name), "%s/%016llx.bin", DebugCacheDir(),
+             static_cast<unsigned long long>(key));
+    int fd = open(name, O_RDONLY | O_CLOEXEC);
+    if (fd < 0) return false;
+    DebugCacheHeader h{};
+    bool ok = false;
+    if (read(fd, &h, sizeof(h)) == static_cast<ssize_t>(sizeof(h)) &&
+        memcmp(h.magic, "VXE1", 4) == 0 && h.version == 1 && h.key == key && h.size > sizeof(ElfW(Ehdr)) &&
+        h.size < (1u << 28)) {
+        out->resize(static_cast<size_t>(h.size));
+        ok = read(fd, out->data(), out->size()) == static_cast<ssize_t>(out->size()) &&
+             ValidDebugImage(*out);
+    }
+    close(fd);
+    return ok;
+}
+
+void WriteDebugCache(uint64_t key, const std::string &data) {
+    char final_name[160], tmp_name[180];
+    snprintf(final_name, sizeof(final_name), "%s/%016llx.bin", DebugCacheDir(),
+             static_cast<unsigned long long>(key));
+    snprintf(tmp_name, sizeof(tmp_name), "%s/%016llx.tmp.%d", DebugCacheDir(),
+             static_cast<unsigned long long>(key), static_cast<int>(getpid()));
+    int fd = open(tmp_name, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0644);
+    if (fd < 0) return;
+    fchmod(fd, 0644); // zygote may run with umask 0; never leave a world-writable cache file
+    DebugCacheHeader h{{'V', 'X', 'E', '1'}, 1, key, static_cast<uint64_t>(data.size())};
+    bool ok = write(fd, &h, sizeof(h)) == static_cast<ssize_t>(sizeof(h)) &&
+              write(fd, data.data(), data.size()) == static_cast<ssize_t>(data.size());
+    close(fd);
+    if (ok) rename(tmp_name, final_name);
+    else unlink(tmp_name);
 }
 }  // namespace
 
@@ -70,13 +145,13 @@ ElfImage::ElfImage(std::string_view lib_name) : path_(lib_name) {
     }
 
     header_ = static_cast<ElfW(Ehdr) *>(file_map_);
-    parseHeaders(header_);
+    parseHeaders(header_, file_size_);
 
     // Check for and handle compressed debug symbols.
     if (decompressGnuDebugData()) {
         header_debugdata_ = PtrOffset<ElfW(Ehdr) *>(elf_debugdata_.data(), 0);
         // Re-parse to find the .symtab and its .strtab from the debug data.
-        parseHeaders(header_debugdata_);
+        parseHeaders(header_debugdata_, elf_debugdata_.size());
     }
 }
 
@@ -86,16 +161,40 @@ ElfImage::~ElfImage() {
     }
 }
 
-void ElfImage::parseHeaders(ElfW(Ehdr) * header) {
-    if (!header) return;
+void ElfImage::parseHeaders(ElfW(Ehdr) * header, size_t image_size) {
+    if (!header || image_size < sizeof(ElfW(Ehdr))) return;
 
+    // A poisoned cache file (or a malformed ELF) must never make us dereference wild offsets.
+    const auto in_image = [image_size](uint64_t off, uint64_t len) {
+        return off <= image_size && len <= image_size - off;
+    };
+    if (!in_image(header->e_shoff, static_cast<uint64_t>(header->e_shnum) * sizeof(ElfW(Shdr)))) {
+        LOGE("ELF section headers out of bounds");
+        return;
+    }
     ElfW(Shdr) *section_headers = PtrOffset<ElfW(Shdr) *>(header, header->e_shoff);
-    const char *section_str_table =
-        PtrOffset<const char *>(header, section_headers[header->e_shstrndx].sh_offset);
+    if (header->e_shnum == 0 || header->e_shstrndx >= header->e_shnum) {
+        LOGE("ELF section name index out of bounds");
+        return;
+    }
+    const ElfW(Shdr) &names = section_headers[header->e_shstrndx];
+    if (names.sh_type == SHT_NOBITS ||
+        !in_image(names.sh_offset, names.sh_size)) {
+        LOGE("ELF section name table out of bounds");
+        return;
+    }
+    const char *section_str_table = PtrOffset<const char *>(header, names.sh_offset);
+    const uint64_t name_table_size = names.sh_size;
 
     for (int i = 0; i < header->e_shnum; ++i) {
         ElfW(Shdr) *section_h = &section_headers[i];
-        const char *sname = section_str_table + section_h->sh_name;
+        if (section_h->sh_type != SHT_NOBITS &&
+            !in_image(section_h->sh_offset, section_h->sh_size)) {
+            LOGE("ELF section {} out of bounds", i);
+            continue;
+        }
+        const char *sname =
+            section_h->sh_name < name_table_size ? section_str_table + section_h->sh_name : "";
 
         switch (section_h->sh_type) {
         case SHT_DYNSYM:
@@ -106,7 +205,7 @@ void ElfImage::parseHeaders(ElfW(Ehdr) * header) {
             }
             break;
         case SHT_SYMTAB:
-            if (strcmp(sname, ".symtab") == 0) {
+            if (section_h->sh_entsize > 0 && strcmp(sname, ".symtab") == 0) {
                 symtab_start_ = PtrOffset<ElfW(Sym) *>(header, section_h->sh_offset);
                 symtab_count_ = section_h->sh_size / section_h->sh_entsize;
             }
@@ -137,7 +236,7 @@ void ElfImage::parseHeaders(ElfW(Ehdr) * header) {
             break;
         case SHT_HASH:
             // Standard ELF hash table.
-            if (nbucket_ == 0) {
+            if (nbucket_ == 0 && section_h->sh_size >= 2 * sizeof(uint32_t)) {
                 uint32_t *hash_data = PtrOffset<uint32_t *>(header, section_h->sh_offset);
                 nbucket_ = hash_data[0];
                 // nchain is hash_data[1]
@@ -147,12 +246,23 @@ void ElfImage::parseHeaders(ElfW(Ehdr) * header) {
             break;
         case SHT_GNU_HASH:
             // GNU-style hash table.
-            if (gnu_nbucket_ == 0) {
+            if (gnu_nbucket_ == 0 && section_h->sh_size >= 4 * sizeof(uint32_t)) {
                 uint32_t *hash_data = PtrOffset<uint32_t *>(header, section_h->sh_offset);
                 gnu_nbucket_ = hash_data[0];
                 gnu_symndx_ = hash_data[1];
                 gnu_bloom_size_ = hash_data[2];
+                if (gnu_bloom_size_ == 0) {
+                    gnu_nbucket_ = 0; // avoid division by zero in the lookup
+                    break;
+                }
                 gnu_shift2_ = hash_data[3];
+                uint64_t needed = 4ull * sizeof(uint32_t) +
+                                  static_cast<uint64_t>(gnu_bloom_size_) * sizeof(uintptr_t) +
+                                  static_cast<uint64_t>(gnu_nbucket_) * sizeof(uint32_t);
+                if (needed > section_h->sh_size) {
+                    gnu_nbucket_ = 0; // refuse to use a truncated hash table
+                    break;
+                }
                 gnu_bloom_filter_ = reinterpret_cast<uintptr_t *>(&hash_data[4]);
                 gnu_bucket_ = reinterpret_cast<uint32_t *>(gnu_bloom_filter_ + gnu_bloom_size_);
                 gnu_chain_ = gnu_bucket_ + gnu_nbucket_;
@@ -163,36 +273,61 @@ void ElfImage::parseHeaders(ElfW(Ehdr) * header) {
 }
 
 bool ElfImage::decompressGnuDebugData() {
+    const auto in_image = [size = file_size_](uint64_t off, uint64_t len) {
+        return off <= size && len <= size - off;
+    };
+    if (!in_image(header_->e_shoff, static_cast<uint64_t>(header_->e_shnum) * sizeof(ElfW(Shdr))) ||
+        header_->e_shnum == 0 || header_->e_shstrndx >= header_->e_shnum) {
+        return false;
+    }
     ElfW(Shdr) *section_headers = PtrOffset<ElfW(Shdr) *>(header_, header_->e_shoff);
-    const char *section_str_table =
-        PtrOffset<const char *>(header_, section_headers[header_->e_shstrndx].sh_offset);
+    const ElfW(Shdr) &names = section_headers[header_->e_shstrndx];
+    if (!in_image(names.sh_offset, names.sh_size)) return false;
+    const char *section_str_table = PtrOffset<const char *>(header_, names.sh_offset);
     ElfW(Off) debugdata_offset = 0;
     ElfW(Off) debugdata_size = 0;
 
     for (int i = 0; i < header_->e_shnum; ++i) {
-        if (strcmp(section_str_table + section_headers[i].sh_name, ".gnu_debugdata") == 0) {
-            debugdata_offset = section_headers[i].sh_offset;
-            debugdata_size = section_headers[i].sh_size;
+        const ElfW(Shdr) &sh = section_headers[i];
+        if (sh.sh_name >= names.sh_size || !in_image(sh.sh_offset, sh.sh_size)) continue;
+        if (strcmp(section_str_table + sh.sh_name, ".gnu_debugdata") == 0) {
+            debugdata_offset = sh.sh_offset;
+            debugdata_size = sh.sh_size;
             break;
         }
     }
 
-    if (debugdata_offset == 0 || debugdata_size == 0) {
-        return false;  // Section not found.
+    if (debugdata_offset == 0 || debugdata_size == 0 ||
+        !in_image(debugdata_offset, debugdata_size)) {
+        return false;  // Section not found or out of bounds.
     }
-    LOGD("Found .gnu_debugdata section in {} ({} bytes). Decompressing...", path_.c_str(),
-         debugdata_size);
+
+    const uint8_t *compressed = PtrOffset<const uint8_t *>(header_, debugdata_offset);
+    // Key on the install secret, the library path and the exact compressed bytes: filenames differ
+    // on every install, and a ROM update changes the bytes so no stale symbol table is served.
+    uint64_t key = HashBytes(reinterpret_cast<const uint8_t *>(InstallToken()),
+                             strlen(InstallToken()), 1469598103934665603ULL);
+    key = HashBytes(reinterpret_cast<const uint8_t *>(path_.data()), path_.size(), key);
+    key = HashBytes(compressed, static_cast<size_t>(debugdata_size), key);
+    if (ReadDebugCache(key, &elf_debugdata_)) {
+        LOGD("cache hit ({} bytes)", elf_debugdata_.size());
+        return true;
+    }
+
+    LOGD("cache miss ({} bytes)", debugdata_size);
 
     xz_crc32_init();
     struct xz_dec *dec = xz_dec_init(XZ_DYNALLOC, 1 << 26);
     if (!dec) return false;
 
     struct xz_buf buf;
-    buf.in = PtrOffset<const uint8_t *>(header_, debugdata_offset);
+    buf.in = compressed;
     buf.in_pos = 0;
     buf.in_size = debugdata_size;
 
-    elf_debugdata_.resize(debugdata_size * 8);  // Initial guess
+    const size_t initial = static_cast<size_t>(debugdata_size) * 8;
+    if (initial == 0 || initial > kMaxDebugImage) return false;
+    elf_debugdata_.resize(initial);  // Initial guess
     buf.out = reinterpret_cast<uint8_t *>(elf_debugdata_.data());
     buf.out_pos = 0;
     buf.out_size = elf_debugdata_.size();
@@ -202,7 +337,8 @@ bool ElfImage::decompressGnuDebugData() {
         if (ret == XZ_STREAM_END) {
             elf_debugdata_.resize(buf.out_pos);
             xz_dec_end(dec);
-            LOGD("Successfully decompressed .gnu_debugdata ({} bytes)", elf_debugdata_.size());
+            LOGD("cache filled ({} bytes)", elf_debugdata_.size());
+            if (ValidDebugImage(elf_debugdata_)) WriteDebugCache(key, elf_debugdata_);
             return true;
         }
         if (ret != XZ_OK) {
@@ -211,6 +347,10 @@ bool ElfImage::decompressGnuDebugData() {
             return false;
         }
         if (buf.out_pos == buf.out_size) {
+            if (elf_debugdata_.size() >= kMaxDebugImage / 2) {
+                xz_dec_end(dec);
+                return false;
+            }
             elf_debugdata_.resize(elf_debugdata_.size() * 2);
             // Reset pointer to the potentially new base address
             buf.out = reinterpret_cast<uint8_t *>(elf_debugdata_.data());

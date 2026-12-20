@@ -7,7 +7,7 @@ import org.matrix.vector.ui.logs.LogRow
  * The daemon's own log framing, and the scanner that recovers it.
  *
  * The row types this produces — [LogRow], [LogLevel] — are shared with LSPatch through the manager
- * UI library, but the *parsing* is Vector's alone: the authority for this format is not a sample of
+ * UI library, but the *parsing* is Covector's alone: the authority for this format is not a sample of
  * the output, it is the writer, `daemon/src/main/jni/logcat.cpp`, which emits every entry as a
  * single `writev` of
  *

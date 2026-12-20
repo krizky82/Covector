@@ -11,8 +11,8 @@ import org.matrix.vector.manager.stackTraceOf
 /**
  * Keeps the manager's own crashes where the log export already looks for them.
  *
- * The daemon captures the manager's logcat output — `logcat.cpp` routes any tag beginning `Vector`
- * to the verbose stream, so `VectorManager` lines land in the Verbose tab beside the daemon's own.
+ * The daemon captures the manager's logcat output — `logcat.cpp` routes any tag beginning `Covector`
+ * to the verbose stream, so `CovectorManager` lines land in the Verbose tab beside the daemon's own.
  * It captures the manager's *crashes* too, since the same filter admits `LOG_ID_CRASH`. Both,
  * however, only while verbose logging is switched on and only while a daemon is alive to do the
  * capturing — and neither is true in the case that matters most, which is a manager crashing on a

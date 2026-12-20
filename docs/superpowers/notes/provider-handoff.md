@@ -86,7 +86,10 @@ a device test must settle. "Verified" items were observed on the device or read 
   installed Rust-daemon build.
 
 ## Where the Vector side lives (for cross-reading)
-- zygisk/src/main/cpp/hyos/{zn_entry,protocol,companion,loader,native_host}.cpp, native_abi.h
+- zygisk/src/main/cpp/hyos/{zn_entry,protocol,loader,native_host}.cpp, native_abi.h
+- The root companion is now Rust: `zygisk/src/main/rust/src/` (`ffi.rs`, `conn.rs`, `protocol.rs`,
+  `scope.rs`, `state.rs`, `sys.rs`), linked as a staticlib into `libzygisk.so`. The old
+  `hyos/companion.cpp` was removed in commit f6645ec; the wire magic is `VXH2`, not `VXH1`.
 - daemon/.../env/HyosSocketServer.kt, data/{HyosModules,HyosSelection,HyosDisabledMarkers,ModuleDatabase}.kt
 - Device-test checklist: docs/superpowers/notes/milestone1.md
 

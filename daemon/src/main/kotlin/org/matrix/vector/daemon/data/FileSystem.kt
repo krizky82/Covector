@@ -20,6 +20,7 @@ import java.io.InputStream
 import java.nio.channels.Channels
 import java.nio.channels.FileChannel
 import java.nio.file.Files
+import java.nio.file.LinkOption
 import java.nio.file.Path
 import java.nio.file.Paths
 import java.nio.file.StandardOpenOption
@@ -38,7 +39,7 @@ import org.matrix.vector.daemon.BuildConfig
 import org.matrix.vector.daemon.env.HyosProtocol
 import org.matrix.vector.daemon.utils.ObfuscationManager
 
-private const val TAG = "VectorFileSystem"
+private const val TAG = "CovectorFileSystem"
 
 /**
  * What the module installer labels the module tree, and what [FileSystem] holds it to.
@@ -85,8 +86,10 @@ object FileSystem {
   val configDirPath: Path = basePath.resolve("config")
   val dbPath: File = configDirPath.resolve("modules_config.db").toFile()
   /** Where the HyperOS module service listens; the companion in libzygisk.so connects here. */
-  val hyosSocketPath: Path = Paths.get(HyosProtocol.DAEMON_SOCKET_PATH)
-  val hyosDirPath: Path = hyosSocketPath.parent
+  // Read at use time: the install token is configured early in CovectorDaemon, after this object may
+  // already have been initialized.
+  val hyosSocketPath: Path get() = Paths.get(HyosProtocol.DAEMON_SOCKET_PATH)
+  val hyosDirPath: Path get() = hyosSocketPath.parent
 
   @Volatile private var preloadDex: SharedMemory? = null
 
@@ -167,12 +170,21 @@ object FileSystem {
    * server never listens somewhere others could reach.
    */
   fun setupHyos(): String {
-    val dir = hyosDirPath.toFile()
-    Files.createDirectories(hyosDirPath)
-    // The parent (/data/adb/vector) is ours too; keep it as closed as the module tree.
-    hyosDirPath.parent?.let { Os.chmod(it.toString(), "700".toInt(8)) }
-    Os.chown(dir.absolutePath, 0, 0)
-    Os.chmod(dir.absolutePath, "700".toInt(8))
+    val privateAttrs = PosixFilePermissions.asFileAttribute(PosixFilePermissions.fromString("rwx------"))
+    // Create with 0700 in one step: the daemon has a zero umask, so a plain createDirectories here
+    // would briefly expose a world-accessible directory before the chmod below.
+    hyosDirPath.parent?.let { parent ->
+      check(!Files.isSymbolicLink(parent)) { "Refusing a symlinked $parent" }
+      Files.createDirectories(parent, privateAttrs)
+      // /data/adb is shared with other root modules: never change its permissions.
+      if (parent != Paths.get("/data/adb")) {
+        Files.setPosixFilePermissions(parent, PosixFilePermissions.fromString("rwx------"))
+      }
+    }
+    check(!Files.isSymbolicLink(hyosDirPath)) { "Refusing a symlinked $hyosDirPath" }
+    Files.createDirectories(hyosDirPath, privateAttrs)
+    Files.setPosixFilePermissions(hyosDirPath, PosixFilePermissions.fromString("rwx------"))
+    Os.chown(hyosDirPath.toString(), 0, 0)
 
     val socket = hyosSocketPath.toFile()
     if (socket.exists() || Files.isSymbolicLink(hyosSocketPath)) {
@@ -295,37 +307,35 @@ object FileSystem {
    * to know about it too.
    */
   fun readStaticScope(apkPath: String): Set<String>? =
-      runCatching {
-            ZipFile(File(apkPath)).use { zip ->
-              val props =
-                  Properties().apply {
-                    zip.getEntry("META-INF/xposed/module.prop")?.let { entry ->
-                      runCatching { zip.getInputStream(entry).use { load(it) } }
-                    }
-                  }
-              if (!props.getProperty("staticScope").toBoolean()) return@use null
-              val claimed =
-                  zip.getEntry("META-INF/xposed/scope.list")?.let { entry ->
-                    zip.getInputStream(entry).bufferedReader().useLines { lines ->
-                      lines.map { it.trim() }.filter { it.isNotEmpty() }.toSet()
-                    }
-                  } ?: emptySet()
-              // A module that fixes its scope and then names nothing has fixed it at "no apps at
-              // all": every write through here is refused, and pruneScopeToClaimed deletes the rows
-              // the user had already chosen on the next cache rebuild. That is a packaging mistake
-              // rather than an intention — a module ships staticScope=true with a scope.list it
-              // forgot to generate — and the cost of reading it literally is a module that can
-              // never hook anything, silently. So the declaration is ignored and the scope stays
-              // the user's; the manager's ModuleDetection ignores it too, so the picker it draws
-              // and the writes accepted here agree about what the module may hook.
-              if (claimed.isEmpty()) {
-                Log.w(TAG, "$apkPath fixes its scope but names nothing; ignoring staticScope")
-                return@use null
-              }
-              claimed
-            }
-          }
+      runCatching { ZipFile(File(apkPath)).use { zip -> readStaticScope(zip) } }
           .onFailure { Log.w(TAG, "Cannot read the scope list of $apkPath", it) }
+          .getOrNull()
+
+  /** Same rule as above, for a caller that already has the APK open. The caller closes it. */
+  fun readStaticScope(zip: ZipFile): Set<String>? =
+      runCatching {
+            val props =
+                Properties().apply {
+                  zip.getEntry("META-INF/xposed/module.prop")?.let { entry ->
+                    runCatching { zip.getInputStream(entry).use { load(it) } }
+                  }
+                }
+            if (!props.getProperty("staticScope").toBoolean()) return@runCatching null
+            val claimed =
+                zip.getEntry("META-INF/xposed/scope.list")?.let { entry ->
+                  zip.getInputStream(entry).bufferedReader().useLines { lines ->
+                    lines.map { it.trim() }.filter { it.isNotEmpty() }.toSet()
+                  }
+                } ?: emptySet()
+            // staticScope=true with no scope.list is a packaging mistake: enforcing it would make
+            // the module hook nothing and prune the user's rows. Ignore it, as the manager does.
+            if (claimed.isEmpty()) {
+              Log.w(TAG, "$zip fixes its scope but names nothing; ignoring staticScope")
+              return@runCatching null
+            }
+            claimed
+          }
+          .onFailure { Log.w(TAG, "Cannot read the scope list of $zip", it) }
           .getOrNull()
 
   /** Parses the module APK, extracts init lists, and loads DEXes into SharedMemory. */
@@ -359,6 +369,8 @@ object FileSystem {
                   }
                 }
 
+            val hasModernNative = zip.getEntry("META-INF/xposed/native_init.list") != null
+            val hasLegacyNative = zip.getEntry("assets/native_init") != null
             val targetApi = leadingInt(props.getProperty("targetApiVersion"))
             targetApiVersion = targetApi
             autoHotReload = props.getProperty("autoHotReload")?.trim().toBoolean()
@@ -374,8 +386,9 @@ object FileSystem {
             val strategy =
                 when {
                   targetApi >= 101 -> "MODERN"
-                  hasLegacyFile -> "LEGACY"
+                  hasLegacyFile || hasLegacyNative -> "LEGACY"
                   targetApi == 100 -> "UNSUPPORTED" // API 100 is dropped
+                  hasModernNative -> "MODERN_NATIVE" // native-only module, no DEX or Java entry
                   else -> "NONE"
                 }
 
@@ -402,6 +415,10 @@ object FileSystem {
                 readList("assets/xposed_init", moduleClassNames)
                 readList("assets/native_init", moduleLibraryNames)
               }
+              "MODERN_NATIVE" -> {
+                isLegacy = false
+                readList("META-INF/xposed/native_init.list", moduleLibraryNames)
+              }
               "UNSUPPORTED" -> {
                 Log.w(TAG, "Module $apkPath uses API 100 which is no longer supported.")
                 return ModuleLoad.UnsupportedApi
@@ -409,7 +426,9 @@ object FileSystem {
               else -> return ModuleLoad.Unusable // No valid init files found
             }
 
-            if (moduleClassNames.isEmpty()) return ModuleLoad.Unusable
+            // A HyperOS module may declare only native_init entries (no Java entry class and no
+            // DEX). It is still a valid module: the native runtime loads its libraries directly.
+            if (moduleClassNames.isEmpty() && moduleLibraryNames.isEmpty()) return ModuleLoad.Unusable
 
             // Read DEX files
             var secondary = 1
@@ -426,7 +445,7 @@ object FileSystem {
           return ModuleLoad.Unusable
         }
 
-    if (preLoadedDexes.isEmpty()) return ModuleLoad.Unusable
+    if (preLoadedDexes.isEmpty() && moduleLibraryNames.isEmpty()) return ModuleLoad.Unusable
 
     // Apply obfuscation
     if (obfuscate) {
@@ -454,7 +473,7 @@ object FileSystem {
 
   /** Safely creates the log directory. If a file exists with the same name, it deletes it first. */
   private fun createLogDirPath() {
-    if (!Files.isDirectory(logDirPath, java.nio.file.LinkOption.NOFOLLOW_LINKS)) {
+    if (!Files.isDirectory(logDirPath, LinkOption.NOFOLLOW_LINKS)) {
       logDirPath.toFile().deleteRecursively()
     }
     Files.createDirectories(logDirPath)
@@ -492,7 +511,7 @@ object FileSystem {
   fun getPreloadDex(obfuscate: Boolean): SharedMemory? {
     if (preloadDex == null) {
       runCatching {
-            FileInputStream("framework/vector.dex").use { preloadDex = readDex(it, obfuscate) }
+            FileInputStream("framework/covector.dex").use { preloadDex = readDex(it, obfuscate) }
           }
           .onFailure { Log.e(TAG, "Failed to load framework dex", it) }
     }
@@ -547,6 +566,7 @@ object FileSystem {
    */
   fun stageNativeLibraries(root: Path, packageName: String, apkPath: String): String? =
       runCatching {
+            check(packageName.isNotBlank() && packageName != "." && ".." !in packageName && '/' !in packageName && '\\' !in packageName)
             val apk = File(apkPath)
             val dir = root.resolve("lib").resolve(packageName)
 
@@ -610,7 +630,11 @@ object FileSystem {
           Files.list(libRoot).use { stream ->
             stream
                 .filter { it.fileName.toString() !in keep }
-                .forEach { it.toFile().deleteRecursively() }
+                .forEach { path ->
+                  // Remove the link itself, never its target, if a staged entry was replaced.
+                  if (Files.isSymbolicLink(path)) Files.deleteIfExists(path)
+                  else path.toFile().deleteRecursively()
+                }
           }
         }
         .onFailure { Log.e(TAG, "Failed to prune staged native libraries", it) }
@@ -627,7 +651,7 @@ object FileSystem {
             // every branch build at the same depth wears the number of an official build it was
             // never made from. Without it an attached archive cannot be tied to a binary.
             val comment =
-                "Vector ${BuildConfig.BUILD_TYPE} ${BuildConfig.VERSION_NAME} " +
+                "Covector ${BuildConfig.BUILD_TYPE} ${BuildConfig.VERSION_NAME} " +
                     "(${BuildConfig.VERSION_CODE}) ${BuildConfig.VERSION_HASH}"
             os.setComment(comment)
             os.setLevel(java.util.zip.Deflater.BEST_COMPRESSION)

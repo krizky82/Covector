@@ -27,7 +27,7 @@ import java.util.Locale
 /**
  * An in-app language chosen in the app rather than by the system, applied in composition.
  *
- * A manager may not be able to use the platform's per-app language API — Vector runs inside
+ * A manager may not be able to use the platform's per-app language API — Covector runs inside
  * `com.android.shell`, whose language is not its to set — so the override is applied by providing a
  * configuration carrying the chosen locale down the tree along with a context created from it, which
  * is what `stringResource` reads. Every string below re-resolves the moment the choice changes, with

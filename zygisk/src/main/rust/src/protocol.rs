@@ -9,7 +9,30 @@
 //!
 //! Encoders return `None` (never a partial or oversize message) when a limit would be violated.
 
-pub const DAEMON_SOCKET_PATH: &str = "/data/adb/vector/hyos/hyos.sock";
+/// Install-time secret placeholder; customize.sh replaces every occurrence with one fresh value.
+///
+/// The placeholder must stay ONE literal that is only ever read through [`install_token`]. A `const`
+/// string used directly lets the optimizer split a copy of it into immediates (the last byte of a
+/// 49-byte path became a constant `c` in the code), which the installer's byte patching of the
+/// library then cannot reach: the companion silently used a state directory that differs from the
+/// daemon's in its last character.
+const INSTALL_TOKEN_LITERAL: &str = "5291374ceda0aef7c5d86cd2a4f6a3ac";
+
+/// The per-install token, opaque to the optimizer so it is always read from the patched bytes.
+pub fn install_token() -> &'static str {
+    std::hint::black_box(INSTALL_TOKEN_LITERAL)
+}
+
+/// `/data/adb/<token>`: the companion's state directory (sentinel/, disabled/, strikes/, scope).
+/// A bare token avoids a framework-specific directory name.
+pub fn state_root() -> String {
+    format!("/data/adb/{}", install_token())
+}
+
+/// The daemon's socket, inside [`state_root`].
+pub fn daemon_socket_path() -> String {
+    format!("{}/s", state_root())
+}
 pub const MAGIC: u32 = 0x3248_5856; // "VXH2"
 pub const MAX_MODULES: usize = 16;
 pub const MAX_STR: usize = 4096;
@@ -266,6 +289,13 @@ mod tests {
         assert_eq!(decode_reply(&tframe(2, &p)), None, "pre-offset format");
         let bad = ModuleEntry { id: "m".into(), lib_name: "l".into(), config: "".into(), lib_offset: 5, lib_size: 0 };
         assert_eq!(encode_reply(&[bad]), None);
+    }
+
+    #[test]
+    fn install_token_is_the_shared_secret() {
+        assert_eq!(install_token().len(), 32);
+        assert!(state_root().ends_with(install_token()));
+        assert_eq!(daemon_socket_path(), format!("{}/s", state_root()));
     }
 
     #[test]

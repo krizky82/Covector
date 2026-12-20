@@ -1,7 +1,7 @@
 -keepclasseswithmembers,includedescriptorclasses class * {
     native <methods>;
 }
--keepclasseswithmembers class org.matrix.vector.daemon.VectorDaemon {
+-keepclasseswithmembers class org.matrix.vector.daemon.CovectorDaemon {
     public static void main(java.lang.String[]);
 }
 -keepclasseswithmembers class org.matrix.vector.daemon.Cli {

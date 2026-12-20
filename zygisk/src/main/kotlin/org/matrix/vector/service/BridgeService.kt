@@ -7,11 +7,11 @@ import android.os.IBinder.DeathRecipient
 import android.os.Parcel
 import hidden.HiddenApiBridge.Binder_allowBlocking
 import hidden.HiddenApiBridge.Context_getActivityToken
-import org.matrix.vector.ipc.IVectorDaemon
+import org.matrix.vector.ipc.ICovectorDaemon
 import org.matrix.vector.util.Log
 
 /**
- * Manages manual Binder transactions for the Vector framework.
+ * Manages manual Binder transactions for the Covector framework.
  *
  * This service is not registered in ServiceManager. Instead, the Zygisk native module intercepts
  * [Binder.execTransact] and redirects calls with the [TRANSACTION_CODE] to this class.
@@ -19,7 +19,7 @@ import org.matrix.vector.util.Log
 object BridgeService {
     private const val TRANSACTION_CODE =
         ('_'.code shl 24) or ('V'.code shl 16) or ('E'.code shl 8) or 'C'.code
-    private const val TAG = "VectorZygiskBridge"
+    private const val TAG = "CovectorZygiskBridge"
 
     /** Actions supported by the manual IPC bridge. */
     private enum class Action {
@@ -30,23 +30,23 @@ object BridgeService {
 
     @Volatile private var serviceBinder: IBinder? = null
 
-    @Volatile private var service: IVectorDaemon? = null
+    @Volatile private var service: ICovectorDaemon? = null
 
-    /** Cleans up service references if the remote Vector daemon crashes. */
+    /** Cleans up service references if the remote Covector daemon crashes. */
     private val serviceRecipient: DeathRecipient = DeathRecipient {
-        Log.e(TAG, "Vector daemin service died.")
+        Log.e(TAG, "Covector daemin service died.")
         serviceBinder?.unlinkToDeath(this.serviceRecipient, 0)
         serviceBinder = null
         service = null
     }
 
-    /** Returns the active Vector daemin service interface. */
-    @JvmStatic fun getService(): IVectorDaemon? = service
+    /** Returns the active Covector daemin service interface. */
+    @JvmStatic fun getService(): ICovectorDaemon? = service
 
     /**
-     * Initializes the client-side connection to the Vector daemin service.
+     * Initializes the client-side connection to the Covector daemin service.
      *
-     * @param binder The raw binder for [IVectorDaemon].
+     * @param binder The raw binder for [ICovectorDaemon].
      */
     private fun receiveFromBridge(binder: IBinder?) {
         if (binder == null) {
@@ -65,7 +65,7 @@ object BridgeService {
         // Allow blocking calls since we are often in a synchronous fork path
         val blockingBinder = Binder_allowBlocking(binder)
         serviceBinder = blockingBinder
-        service = IVectorDaemon.Stub.asInterface(blockingBinder)
+        service = ICovectorDaemon.Stub.asInterface(blockingBinder)
 
         runCatching { blockingBinder.linkToDeath(serviceRecipient, 0) }
             .onFailure { Log.e(TAG, "Failed to link to service death", it) }
@@ -80,7 +80,7 @@ object BridgeService {
             }
             .onFailure { Log.e(TAG, "Failed to dispatch system context", it) }
 
-        Log.i(TAG, "Vector daemin service binder linked.")
+        Log.i(TAG, "Covector daemin service binder linked.")
     }
 
     /** Handles manual parcel transactions. Called via reflection/JNI from the native hook. */

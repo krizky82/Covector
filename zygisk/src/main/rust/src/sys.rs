@@ -85,7 +85,14 @@ pub fn recv_exact(fd: RawFd, buf: &mut [u8], deadline: i64, mut fds: Option<&mut
             let mut c = libc::CMSG_FIRSTHDR(&m);
             while !c.is_null() {
                 if (*c).cmsg_level == libc::SOL_SOCKET && (*c).cmsg_type == libc::SCM_RIGHTS {
-                    let k = ((*c).cmsg_len as usize - libc::CMSG_LEN(0) as usize) / std::mem::size_of::<RawFd>();
+                    let base = libc::CMSG_LEN(0) as usize;
+                    let total = (*c).cmsg_len as usize;
+                    if total < base {
+                        overflow = true;
+                        c = libc::CMSG_NXTHDR(&m, c);
+                        continue;
+                    }
+                    let k = (total - base) / std::mem::size_of::<RawFd>();
                     let data = libc::CMSG_DATA(c) as *const RawFd;
                     for i in 0..k {
                         let f = std::ptr::read_unaligned(data.add(i));
@@ -286,24 +293,62 @@ pub fn pid_uid(pid: i32) -> i64 {
 
 /// Blocks until `pid` exits or `ms` elapsed: one pidfd poll instead of a poll loop. Without
 /// pidfd_open (Linux < 5.3) it sleeps at most a second, so the caller re-checks about once a second.
+/// The kernel makes pidfds close-on-exec; passing O_CLOEXEC here is rejected with EINVAL.
 pub fn wait_exit(pid: i32, ms: i32) {
-    let pfd = unsafe { libc::syscall(libc::SYS_pidfd_open, pid, 0) } as i32;
-    if pfd < 0 {
+    let raw = unsafe { libc::syscall(libc::SYS_pidfd_open, pid, 0) } as i32;
+    if raw < 0 {
         std::thread::sleep(std::time::Duration::from_millis(ms.clamp(0, 1000) as u64));
         return;
     }
-    let mut p = libc::pollfd { fd: pfd, events: libc::POLLIN, revents: 0 };
+    let pfd = unsafe { OwnedFd::from_raw_fd(raw) };
+    let mut p = libc::pollfd { fd: pfd.as_raw_fd(), events: libc::POLLIN, revents: 0 };
     loop {
         let r = unsafe { libc::poll(&mut p, 1, ms) };
         if !(r < 0 && errno() == libc::EINTR) {
             break;
         }
     }
-    unsafe { libc::close(pfd) };
 }
 
 pub fn kill(pid: i32, sig: i32) -> i32 {
     unsafe { libc::kill(pid, sig) }
+}
+
+/// True when `fd` refers to a regular file (memfd copies and installed APKs are both regular).
+pub fn is_regular_fd(fd: RawFd) -> bool {
+    let mut st: libc::stat = unsafe { std::mem::zeroed() };
+    (unsafe { libc::fstat(fd, &mut st) }) == 0 && (st.st_mode & libc::S_IFMT) == libc::S_IFREG
+}
+
+/// Kills `pid` through a pidfd pinned and uid-verified in one shot, so a recycled pid cannot be
+/// signalled. `None` means pidfd is unavailable or the signal failed, so the caller can fall back
+/// to a plain kill; `Some(false)` is reserved for a confirmed uid mismatch (do not kill).
+pub fn kill_verified(pid: i32, expected_uid: u32) -> Option<bool> {
+    if pid <= 1 {
+        return None;
+    }
+    let raw = unsafe { libc::syscall(libc::SYS_pidfd_open, pid, 0) } as i32;
+    if raw < 0 {
+        return None;
+    }
+    let pfd = unsafe { OwnedFd::from_raw_fd(raw) };
+    if pid_uid(pid) != i64::from(expected_uid) {
+        return Some(false);
+    }
+    let sent = unsafe {
+        libc::syscall(
+            libc::SYS_pidfd_send_signal,
+            pfd.as_raw_fd(),
+            libc::SIGKILL,
+            std::ptr::null::<libc::siginfo_t>(),
+            0,
+        )
+    };
+    if sent == 0 {
+        Some(true)
+    } else {
+        None // signal failed: let the caller retry through kill_fn
+    }
 }
 
 /// Relabels a memfd library fd so app domains may use it: the one type our policy (`sepolicy.rule`:

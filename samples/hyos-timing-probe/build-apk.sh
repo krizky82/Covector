@@ -23,6 +23,20 @@ cp out/dex/classes.dex "$W/pkg/classes.dex"
 (cd "$W/pkg" && zip -qr -X "$W/base.apk" META-INF classes.dex && zip -qr -X -0 "$W/base.apk" lib)  # libs stored: loaders may map them straight from the APK
 zipalign -f -p 4 "$W/base.apk" "$W/aligned.apk"
 KS="$HOME/.hyos-probe.keystore"
-[ -f "$KS" ] || keytool -genkeypair -keystore "$KS" -storepass probe123 -keypass probe123 -alias probe -keyalg RSA -keysize 2048 -validity 3650 -dname "CN=hyos probe" >/dev/null 2>&1
-apksigner sign --ks "$KS" --ks-pass pass:probe123 --key-pass pass:probe123 --out out/hyos-probe.apk "$W/aligned.apk"
+PW_FILE="$KS.pass"
+if [ ! -f "$KS" ] || [ ! -f "$PW_FILE" ]; then
+  # An older sample left a keystore with a hardcoded password and no password file; use a
+  # different keystore rather than trying to overwrite it without knowing its password.
+  KS="$HOME/.hyos-probe-random.keystore"
+  PW_FILE="$KS.pass"
+fi
+if [ -f "$KS" ] && [ -f "$PW_FILE" ]; then
+  PW=$(cat "$PW_FILE")
+else
+  PW=$(tr -dc 'a-zA-Z0-9' </dev/urandom | head -c 24)
+  printf '%s' "$PW" > "$PW_FILE"
+  chmod 600 "$PW_FILE"
+  keytool -genkeypair -keystore "$KS" -storepass "$PW" -keypass "$PW" -alias probe -keyalg RSA -keysize 2048 -validity 3650 -dname "CN=hyos probe" >/dev/null 2>&1
+fi
+apksigner sign --ks "$KS" --ks-pass pass:"$PW" --key-pass pass:"$PW" --out out/hyos-probe.apk "$W/aligned.apk"
 apksigner verify out/hyos-probe.apk && ls -l out/hyos-probe.apk

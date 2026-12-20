@@ -1,0 +1,8 @@
+#!/bin/sh
+# Generated-by-CMake linker wrapper for cargo's Android target. The real compiler comes from
+# CARGO_LINKER_CLANG, supplied by CMake from the NDK selected for this build.
+if [ -z "$CARGO_LINKER_CLANG" ]; then
+  echo "CARGO_LINKER_CLANG is not set" >&2
+  exit 1
+fi
+exec "$CARGO_LINKER_CLANG" --target=aarch64-linux-android27 "$@"

@@ -8,7 +8,7 @@ namespace vector::hyos {
 namespace {
 
 #if defined(__ANDROID__) && !defined(VECTOR_HOST_TEST)
-void DefaultLog(int prio, const char* msg) { __android_log_write(prio, "VectorHyos", msg); }
+void DefaultLog(int prio, const char* msg) { __android_log_write(prio, "sys", msg); }
 LogFn g_log = &DefaultLog;
 #else
 LogFn g_log = nullptr;

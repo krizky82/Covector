@@ -25,7 +25,7 @@ import org.matrix.vector.ui.locale.availableLocales as sharedAvailableLocales
  * resource for -- AndroidX alone contributes dozens -- along with the pseudo-locales, so the picker
  * would offer Afrikaans, Azerbaijani and "Éñĝļîšĥ" in an app that has none of them.
  */
-object VectorLocaleController : LocaleController {
+object CovectorLocaleController : LocaleController {
 
     override val appLocale: StateFlow<String>
         get() = ServiceLocator.settings.appLocale
@@ -44,14 +44,14 @@ object VectorLocaleController : LocaleController {
 /** The chosen language, applied to everything below. See the shared implementation for how. */
 @Composable
 fun LocalizedContent(content: @Composable () -> Unit) {
-    SharedLocalizedContent(VectorLocaleController, content)
+    SharedLocalizedContent(CovectorLocaleController, content)
 }
 
 /** The same override, for anything drawn in its own window -- a sheet, a dialog, a dropdown. */
 @Composable
 fun LocalizedOverlay(content: @Composable () -> Unit) {
-    SharedLocalizedOverlay(VectorLocaleController, content)
+    SharedLocalizedOverlay(CovectorLocaleController, content)
 }
 
 /** The languages this app is translated into, sorted by their own display name. */
-fun availableLocales(): List<Locale> = sharedAvailableLocales(VectorLocaleController)
+fun availableLocales(): List<Locale> = sharedAvailableLocales(CovectorLocaleController)

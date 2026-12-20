@@ -15,9 +15,53 @@
 // kMaxModules modules, total frame > kMaxMsg, or an empty Done module id.
 // Callers must treat an empty result as failure.
 
+// Rust owns the wire codec; these are its C ABI types (see rust/src/c_api.rs).
+extern "C" {
+struct VxhBuffer {
+    uint8_t *ptr;
+    size_t len;
+};
+struct VxhRequest {
+    uint32_t uid;
+    VxhBuffer package;
+    VxhBuffer process;
+};
+struct VxhModuleEntry {
+    VxhBuffer id;
+    VxhBuffer lib_name;
+    VxhBuffer config;
+    uint64_t lib_offset;
+    uint64_t lib_size;
+};
+struct VxhReply {
+    VxhModuleEntry *modules;
+    size_t count;
+};
+bool vxh_encode_request(uint32_t uid, const uint8_t *pkg, size_t pkg_len, const uint8_t *proc,
+                        size_t proc_len, VxhBuffer *out);
+bool vxh_decode_request(const uint8_t *data, size_t len, VxhRequest *out);
+bool vxh_encode_reply(const VxhModuleEntry *mods, size_t count, VxhBuffer *out);
+bool vxh_decode_reply(const uint8_t *data, size_t len, VxhReply *out);
+bool vxh_encode_done(const uint8_t *id, size_t len, VxhBuffer *out);
+bool vxh_decode_done(const uint8_t *data, size_t len, VxhBuffer *out);
+bool vxh_encode_ack(VxhBuffer *out);
+bool vxh_decode_ack(const uint8_t *data, size_t len);
+void vxh_free_buffer(VxhBuffer buf);
+void vxh_free_reply(VxhReply reply);
+}
+
 namespace vector::hyos {
 
-inline constexpr const char* kDaemonSocketPath = "/data/adb/vector/hyos/hyos.sock";
+// customize.sh replaces this per-install secret everywhere it appears (daemon APK, this library,
+// dex2oat). The same value names the state directory, linker namespace and memfd prefix.
+// The token is read through a volatile pointer so the optimizer can never copy its bytes into code as
+// immediates (that happened to a Rust constant: the installer's byte patch cannot reach those, so one
+// byte of the path stayed the placeholder's).
+inline const char* InstallToken() {
+    static const char kStorage[] = "5291374ceda0aef7c5d86cd2a4f6a3ac";
+    const char* volatile p = kStorage;
+    return p;
+}
 
 inline constexpr uint32_t kMagic = 0x32485856u;  // "VXH2" little-endian
 inline constexpr uint32_t kMaxModules = 16;

@@ -7,9 +7,11 @@ src="$here/../main/kotlin/org/matrix/vector/daemon"
 # Pure (no android.*) sources under test. Keep this list in sync when adding pure files.
 pure=(
   "$src/env/HyosProtocol.kt"
+  "$src/env/HyosRuntimeStatus.kt"
   "$src/data/HyosSelection.kt"
   "$src/data/HyosDisabledMarkers.kt"
   "$src/data/HyosCache.kt"
+  "$src/data/HyosHookPackages.kt"
   "$src/data/HyosZip.kt"
   "$src/data/HyosScopeSnapshot.kt"
 )

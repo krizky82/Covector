@@ -4,6 +4,8 @@ import android.content.pm.ApplicationInfo
 import android.content.pm.PackageManager
 import android.util.Base64
 import java.io.File
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption
 import java.util.concurrent.ConcurrentHashMap
 import org.matrix.vector.manager.logW
 import org.matrix.vector.ui.module.ModuleDetection
@@ -97,7 +99,10 @@ class ModuleDetectionCache(private val file: File) {
         entries.keys.retainAll { it in touched && it.packageName in seen }
         runCatching {
             file.parentFile?.mkdirs()
-            file.writeText(
+            // Write to a sibling and rename: a crash during writeText must not leave a truncated
+            // cache that makes every module look unknown on the next start.
+            val tmp = File(file.absolutePath + ".tmp")
+            tmp.writeText(
                 entries.entries.joinToString("\n") { (key, manifest) ->
                     listOf(
                             key.packageName,
@@ -114,6 +119,11 @@ class ModuleDetectionCache(private val file: File) {
                         .joinToString("\t")
                 }
             )
+            runCatching {
+                Files.move(tmp.toPath(), file.toPath(), StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE)
+            }.onFailure {
+                Files.move(tmp.toPath(), file.toPath(), StandardCopyOption.REPLACE_EXISTING)
+            }
         }
             .onFailure { e -> logW("modules: detection cache write failed", e) }
         dirty = false
@@ -126,18 +136,21 @@ class ModuleDetectionCache(private val file: File) {
         runCatching {
             if (!file.isFile) return@runCatching
             file.forEachLine { line ->
-                val f = line.split('\t')
-                if (f.size != 10) return@forEachLine
-                entries[Key(f[0], f[1].toLong(), f[2].toLong())] =
-                    ModuleManifest(
-                        isModule = f[3] == "1",
-                        isLegacy = f[4] == "1",
-                        minApiVersion = f[5].toInt(),
-                        targetApiVersion = f[6].toInt(),
-                        staticScope = f[7] == "1",
-                        scope = decode(f[8]).split(SCOPE_SEPARATOR).filter { it.isNotEmpty() },
-                        description = decode(f[9]),
-                    )
+                // One corrupt line must cost only that entry, not the whole cache.
+                runCatching {
+                    val f = line.split('\t')
+                    if (f.size != 10) return@runCatching
+                    entries[Key(f[0], f[1].toLong(), f[2].toLong())] =
+                        ModuleManifest(
+                            isModule = f[3] == "1",
+                            isLegacy = f[4] == "1",
+                            minApiVersion = f[5].toInt(),
+                            targetApiVersion = f[6].toInt(),
+                            staticScope = f[7] == "1",
+                            scope = decode(f[8]).split(SCOPE_SEPARATOR).filter { it.isNotEmpty() },
+                            description = decode(f[9]),
+                        )
+                }.onFailure { e -> logW("modules: skipping a corrupt detection cache line", e) }
             }
         }
     }

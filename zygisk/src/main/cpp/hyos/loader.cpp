@@ -163,6 +163,12 @@ bool RecvExact(int fd, uint8_t* buf, size_t n, int64_t deadline, FdSet* fds) {
         bool overflow = false;
         for (cmsghdr* c = CMSG_FIRSTHDR(&m); c; c = CMSG_NXTHDR(&m, c)) {
             if (c->cmsg_level != SOL_SOCKET || c->cmsg_type != SCM_RIGHTS) continue;
+            // A malformed cmsg must not underflow into a huge fd count (and an OOB read).
+            if (c->cmsg_len < CMSG_LEN(0)) {
+                g_recv_why = "bad cmsg_len";
+                g_recv_errno = 0;
+                return false;
+            }
             size_t k = (c->cmsg_len - CMSG_LEN(0)) / sizeof(int);
             for (size_t i = 0; i < k; ++i) {
                 int f;
@@ -226,8 +232,10 @@ int CopyToAppMemfd(int src, const ModuleEntry& m, const LoaderEnv& env) {
     const bool ranged = m.lib_offset > 0;
     const uint64_t start = ranged ? m.lib_offset : 0;
     const uint64_t want = ranged ? m.lib_size : static_cast<uint64_t>(st.st_size);
+    // Subtraction-form range check: start + want can wrap a uint64 and bypass `>`.
     if (st.st_size < 0 || want > env.max_copy_bytes ||
-        (ranged && start + want > static_cast<uint64_t>(st.st_size))) {
+        (ranged && (start > static_cast<uint64_t>(st.st_size) ||
+                    want > static_cast<uint64_t>(st.st_size) - start))) {
         Logf(kLogWarn, "module %s: lib too large to copy or out of range (%llu bytes)", m.id.c_str(),
              static_cast<unsigned long long>(want));
         return -1;
@@ -236,7 +244,7 @@ int CopyToAppMemfd(int src, const ModuleEntry& m, const LoaderEnv& env) {
     auto mfd = env.memfd_create_fn ? env.memfd_create_fn : &DefaultMemfdCreate;
     auto rd = env.read_fn ? env.read_fn : &DefaultRead;
     auto wr = env.write_fn ? env.write_fn : &DefaultWrite;
-    int dst = mfd("vxh_lib_copy", kMfdCloexec);
+    int dst = mfd(InstallToken(), kMfdCloexec);
     if (dst < 0) {
         Logf(kLogWarn, "module %s: memfd_create failed (errno %d)", m.id.c_str(), errno);
         return -1;
@@ -286,7 +294,12 @@ void LoadOne(const ModuleEntry& m, int fd, const LoaderEnv& env) {
     bool bad_lib = ln.empty() || ln.find('/') != std::string::npos ||
                    ln.find('\\') != std::string::npos || ln.find("..") != std::string::npos ||
                    ln.size() < 3 || ln.compare(ln.size() - 3, 3, ".so") != 0;
-    if (pkg.empty() || bad_lib) {
+    // The package part of the id becomes a linker namespace path component; validate it too, never
+    // rely on the producer having filtered it.
+    bool bad_pkg = pkg.empty() || pkg.find('/') != std::string::npos ||
+                   pkg.find('\\') != std::string::npos || pkg.find("..") != std::string::npos ||
+                   pkg.find('\0') != std::string::npos;
+    if (bad_pkg || bad_lib) {
         Logf(kLogError, "dlopen failed for module %s: malformed id or lib name", m.id.c_str());
         close(fd);
         return;
@@ -409,7 +422,7 @@ std::string ModulePkgFromId(const std::string& id) {
 }
 
 std::string LinkerNameFor(const std::string& id, const std::string& lib_name) {
-    return "/vxh/" + ModulePkgFromId(id) + "/" + lib_name;
+    return "/" + std::string(InstallToken()) + "/" + ModulePkgFromId(id) + "/" + lib_name;
 }
 
 void RunLoader(const ZnHyosAppSpecializeArgs* args, const ZygiskNextAPI* api, void* self_handle,

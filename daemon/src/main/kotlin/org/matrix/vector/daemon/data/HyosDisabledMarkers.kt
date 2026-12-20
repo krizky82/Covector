@@ -3,6 +3,7 @@ package org.matrix.vector.daemon.data
 import java.io.File
 import java.nio.file.Files
 import java.nio.file.LinkOption
+import org.matrix.vector.daemon.env.HyosProtocol
 
 // Pure Kotlin (no `android.*`), host-tested by `daemon/src/test-host/run.sh`.
 
@@ -14,7 +15,7 @@ import java.nio.file.LinkOption
  */
 object HyosDisabledMarkers {
   /** The companion's state directory (sentinel/, disabled/, strikes/); see companion.h. */
-  const val STATE_DIR = "/data/adb/vector/hyos"
+  val STATE_DIR: String get() = HyosProtocol.STATE_ROOT
 
   /** Same rule as the companion's SafeComponent: one plain path component. */
   fun isSafeId(id: String): Boolean =

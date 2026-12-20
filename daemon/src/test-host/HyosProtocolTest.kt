@@ -33,7 +33,15 @@ fun main() {
     check(HyosProtocol.TYPE_REQUEST == 1 && HyosProtocol.TYPE_REPLY == 2 && HyosProtocol.TYPE_DONE == 3)
     check(HyosProtocol.MAX_MODULES == 16 && HyosProtocol.MAX_STR == 4096 && HyosProtocol.MAX_MSG == 262144)
     check(HyosProtocol.HEADER_SIZE == 12)
-    check(HyosProtocol.DAEMON_SOCKET_PATH == "/data/adb/vector/hyos/hyos.sock")
+    check(HyosProtocol.DAEMON_SOCKET_PATH == HyosProtocol.STATE_ROOT + "/s")
+    check(HyosProtocol.STATE_ROOT == "/data/adb/" + HyosProtocol.token)
+    val original = HyosProtocol.token
+    HyosProtocol.configure("short")
+    check(HyosProtocol.token == original) { "invalid token must be ignored" }
+    HyosProtocol.configure("abc123DEF4567890abc123DEF4567890")
+    check(HyosProtocol.token == "abc123DEF4567890abc123DEF4567890")
+    check(HyosProtocol.DAEMON_SOCKET_PATH == "/data/adb/abc123DEF4567890abc123DEF4567890/s")
+    HyosProtocol.configure(original)
   }
 
   test("example request decodes") {

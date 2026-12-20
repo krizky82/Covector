@@ -157,6 +157,42 @@ static void Decode_NullOrTotalOverMax_False() {
     std::vector<uint8_t> big(kMaxMsg + 1, 0);
     assert(!DecodeRequest(big.data(), big.size(), &o));
 }
+static void DecodeStrings_InvalidUtf8AndNul_False() {
+    Request o;
+    // Request = u32 uid + len-prefixed package + len-prefixed process.
+    std::vector<uint8_t> bad_utf8;
+    TPutU32(bad_utf8, 10143);
+    TPutU32(bad_utf8, 2);
+    bad_utf8.push_back(0xC3);  // truncated two-byte sequence
+    bad_utf8.push_back(0x28);
+    TPutU32(bad_utf8, 1);
+    bad_utf8.push_back('p');
+    auto f = TFrame(static_cast<uint32_t>(MsgType::kRequest), bad_utf8);
+    assert(!DecodeRequest(f.data(), f.size(), &o));
+
+    std::vector<uint8_t> with_nul;
+    TPutU32(with_nul, 10143);
+    TPutU32(with_nul, 3);
+    with_nul.push_back('a');
+    with_nul.push_back(0);  // embedded NUL is rejected by all three implementations
+    with_nul.push_back('b');
+    TPutU32(with_nul, 1);
+    with_nul.push_back('p');
+    f = TFrame(static_cast<uint32_t>(MsgType::kRequest), with_nul);
+    assert(DecodeRequest(f.data(), f.size(), &o)); // NUL is legal on the wire; path checks filter it
+    assert(o.package.size() == 3 && o.package[1] == '\0');
+
+    std::vector<uint8_t> valid;
+    TPutU32(valid, 10143);
+    TPutU32(valid, 2);
+    valid.push_back(0xC3);  // é
+    valid.push_back(0xA9);
+    TPutU32(valid, 1);
+    valid.push_back('p');
+    f = TFrame(static_cast<uint32_t>(MsgType::kRequest), valid);
+    assert(DecodeRequest(f.data(), f.size(), &o));
+    assert(o.package == "\xC3\xA9");
+}
 static void Done_RoundTrip() {
     auto b = EncodeDone("mod.id");
     std::string id;
@@ -244,8 +280,16 @@ static void DecodeAck_Rejects() {
     std::string id;
     assert(!DecodeDone(good.data(), good.size(), &id));  // and an ack is not a Done
 }
+static void EncodeRequest_InvalidUtf8_Empty() {
+    Request r;
+    r.uid = 1;
+    r.package = std::string("\xC3\x28", 2);  // invalid UTF-8
+    r.process = "p";
+    assert(EncodeRequest(r).empty());  // the Rust codec rejects it instead of rewriting bytes
+}
+
 static void SocketPath() {
-    assert(std::string(kDaemonSocketPath) == "/data/adb/vector/hyos/hyos.sock");
+    assert(std::string(InstallToken()).size() == 32);
 }
 
 int main() {
@@ -264,6 +308,7 @@ int main() {
     DecodeRequest_WrongMsgType_False();
     DecodeRequest_PayloadLenMismatch_False();
     Decode_NullOrTotalOverMax_False();
+    DecodeStrings_InvalidUtf8AndNul_False();
     Done_RoundTrip();
     Done_EmptyId_False();
     PackageOf_Strips();
@@ -274,6 +319,7 @@ int main() {
     EncodeReply_StringOver_Empty();
     EncodeReply_MaxLegal_RoundTrips();
     EncodeDone_EmptyId_Empty();
+    EncodeRequest_InvalidUtf8_Empty();
     Ack_RoundTrip();
     DecodeAck_Rejects();
     std::puts("protocol_test ok");

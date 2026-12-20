@@ -4,7 +4,7 @@ package org.matrix.vector.ui.logs
  * The shape of a parsed log, format-agnostic.
  *
  * These are the types the shared Logs screen and its view model read; the *parsing* of raw bytes
- * into them is the host's job, because the two hosts read different formats. Vector reads the
+ * into them is the host's job, because the two hosts read different formats. Covector reads the
  * daemon's own `logcat.cpp` framing (`[ ts uid:pid:tid L/tag ] message`) with its multi-line
  * `writev` continuations; LSPatch reads Android's `threadtime` logcat over a Shizuku shell. Both
  * produce [LogRow.Entry] values, and everything above the reader — windowing, filtering, the row

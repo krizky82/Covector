@@ -7,7 +7,7 @@ import java.lang.reflect.Executable
 import java.lang.reflect.InvocationTargetException
 import java.lang.reflect.Method
 import java.lang.reflect.Modifier
-import org.matrix.vector.impl.di.VectorBootstrap
+import org.matrix.vector.impl.di.CovectorBootstrap
 import org.matrix.vector.nativebridge.HookBridge
 import org.matrix.vector.util.Utils
 
@@ -28,7 +28,7 @@ internal abstract class BaseInvoker<T : Invoker<T, U>, U : Executable>(
     // rebuilt per call: getParameterTypes clones its array every time it is asked, and the shorty
     // is derived from that array.
     protected val parameterTypes: Array<Class<*>> = executable.parameterTypes
-    private val shorty: CharArray = VectorInvocation.shortyOf(executable, parameterTypes)
+    private val shorty: CharArray = CovectorInvocation.shortyOf(executable, parameterTypes)
     protected val declaringClass: Class<*> = executable.declaringClass
     private val isStatic: Boolean = Modifier.isStatic(executable.modifiers)
 
@@ -57,8 +57,8 @@ internal abstract class BaseInvoker<T : Invoker<T, U>, U : Executable>(
         type: Invoker.Type = this.type,
         onReceiver: (Any?) -> Unit = {},
     ): Any? {
-        val receiver = VectorInvocation.checkReceiver(executable, isStatic, thisObject)
-        val actualArgs = VectorInvocation.coerceArguments(executable, parameterTypes, args)
+        val receiver = CovectorInvocation.checkReceiver(executable, isStatic, thisObject)
+        val actualArgs = CovectorInvocation.coerceArguments(executable, parameterTypes, args)
 
         // Reaches the body this invoker names, never through the trampoline.
         fun dispatch(tObj: Any?, tArgs: Array<Any?>): Any? {
@@ -79,14 +79,14 @@ internal abstract class BaseInvoker<T : Invoker<T, U>, U : Executable>(
             is Invoker.Type.Origin -> dispatch(receiver, actualArgs)
             is Invoker.Type.Chain -> {
                 val snapshots =
-                    HookBridge.callbackSnapshot(VectorHookRecord::class.java, executable)
+                    HookBridge.callbackSnapshot(CovectorHookRecord::class.java, executable)
                         // The executable carries no hooks, so there is no chain to enter. Invokers
                         // default to Type.Chain.FULL, so this is the ordinary case for a module
                         // that obtains an invoker for a method it has not hooked.
                         ?: return dispatch(receiver, actualArgs)
 
                 @Suppress("UNCHECKED_CAST")
-                val allModernHooks = snapshots[0] as Array<VectorHookRecord>
+                val allModernHooks = snapshots[0] as Array<CovectorHookRecord>
                 val legacyHooks = snapshots[1]
 
                 // Filter hooks to respect the maxPriority requested by the module
@@ -104,7 +104,7 @@ internal abstract class BaseInvoker<T : Invoker<T, U>, U : Executable>(
                 }
 
                 val terminal: (Any?, Array<Any?>) -> Any? = { tObj, tArgs ->
-                    val delegate = VectorBootstrap.delegate
+                    val delegate = CovectorBootstrap.delegate
                     if (legacyHooks.isNotEmpty() && delegate != null) {
                         delegate.processLegacyHook(executable, tObj, tArgs, legacyHooks) {
                             runOriginal(tObj, tArgs)
@@ -115,7 +115,7 @@ internal abstract class BaseInvoker<T : Invoker<T, U>, U : Executable>(
                 }
 
                 val chain =
-                    VectorChain(executable, receiver, actualArgs, filteredHooks, 0, terminal)
+                    CovectorChain(executable, receiver, actualArgs, filteredHooks, 0, terminal)
                 try {
                     chain.proceed()
                 } catch (t: Throwable) {
@@ -130,17 +130,17 @@ internal abstract class BaseInvoker<T : Invoker<T, U>, U : Executable>(
 }
 
 /** Invoker implementation specifically for [Method] types. */
-internal class VectorMethodInvoker(method: Method) :
-    BaseInvoker<VectorMethodInvoker, Method>(method) {
+internal class CovectorMethodInvoker(method: Method) :
+    BaseInvoker<CovectorMethodInvoker, Method>(method) {
 
     /**
      * One resolution, kept whole so that no reader can pair one call's class with another's target.
      */
-    private class Resolution(val receiverClass: Class<*>, val target: VectorMethodInvoker)
+    private class Resolution(val receiverClass: Class<*>, val target: CovectorMethodInvoker)
 
     // Whether any receiver can move this call elsewhere at all. A property of the executable alone,
     // so it is settled once and short-circuits every call on a method nothing can override.
-    private val overridable: Boolean = VectorInvocation.canBeOverridden(method)
+    private val overridable: Boolean = CovectorInvocation.canBeOverridden(method)
 
     // What the executable alone cannot settle is which override a call reaches, because that
     // depends on the receiver's class - so that is what this is keyed by. One entry rather than a
@@ -185,7 +185,7 @@ internal class VectorMethodInvoker(method: Method) :
      * A Chain type carries no such hazard, because the chain it enters is the override's own and
      * the override's `super` call reaches this executable's body once, not its hook.
      */
-    private fun virtualTarget(thisObject: Any?): VectorMethodInvoker {
+    private fun virtualTarget(thisObject: Any?): CovectorMethodInvoker {
         if (!overridable || thisObject == null || type is Invoker.Type.Origin) return this
         val receiverClass = thisObject.javaClass
         // The commonest receiver of all, and the one a walk could say nothing about.
@@ -201,13 +201,13 @@ internal class VectorMethodInvoker(method: Method) :
         // reinstates the very defect this resolves, so a later call has to be free to try again.
         val override =
             try {
-                VectorInvocation.virtualTargetOf(executable, parameterTypes, receiverClass)
+                CovectorInvocation.virtualTargetOf(executable, parameterTypes, receiverClass)
             } catch (e: LinkageError) {
                 Utils.logW("Cannot resolve the override of $executable for $receiverClass", e)
                 return this
             }
 
-        val target = override?.let(::VectorMethodInvoker) ?: this
+        val target = override?.let(::CovectorMethodInvoker) ?: this
         resolved = Resolution(receiverClass, target)
         return target
     }
@@ -217,7 +217,7 @@ internal class VectorMethodInvoker(method: Method) :
  * Invoker implementation specifically for [Constructor] types. Extends capabilities to allocate and
  * initialize objects safely.
  */
-internal class VectorCtorInvoker<T : Any>(constructor: Constructor<T>) :
+internal class CovectorCtorInvoker<T : Any>(constructor: Constructor<T>) :
     BaseInvoker<CtorInvoker<T>, Constructor<T>>(constructor), InvokerEntry.Ctor<T> {
 
     // A constructor is a direct method: it has no vtable slot for a receiver's class to override,

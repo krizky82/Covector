@@ -18,6 +18,8 @@ data class AppInfo(
      * [isSelectedInScope] and [isRecommended] are.
      */
     val isImplicitInScope: Boolean = false,
+    /** Whether an enabled native_init module is scoped to this app (HyperOS runtime hook). */
+    val isHyperOSHooked: Boolean = false,
     val isRecommended: Boolean,
     /** When the package was last installed or updated, for the "recently updated" sort. */
     val lastUpdateTime: Long,

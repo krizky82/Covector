@@ -18,7 +18,9 @@ public:
     inline void* Allocate(size_t size) override {
         LOGV("DexAllocator: attempting to allocate %zu bytes", size);
 
-        fd_ = ASharedMemory_create("obfuscated_dex", size);
+        // Patched to the per-install secret by customize.sh: a fixed ashmem/memfd name is visible
+        // in /proc/<pid>/maps of every hooked process.
+        fd_ = ASharedMemory_create("5291374ceda0aef7c5d86cd2a4f6a3ac", size);
         if (fd_ < 0) {
             // Log the specific error
             PLOGE("DexAllocator: ASharedMemory_create");

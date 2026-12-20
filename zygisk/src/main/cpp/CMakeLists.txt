@@ -15,15 +15,32 @@ if (ANDROID_ABI STREQUAL "arm64-v8a")
     set(RUST_DIR ${CMAKE_CURRENT_SOURCE_DIR}/../rust)
     set(RUST_OUT ${CMAKE_BINARY_DIR}/rust-target)
     set(RUST_LIB ${RUST_OUT}/${RUST_TARGET}/release/libvector_hyos_companion.a)
-    # -DVECTOR_CARGO_OFFLINE=OFF lets cargo fetch the libc crate (default: use the cargo cache).
-    option(VECTOR_CARGO_OFFLINE "Pass --offline to cargo" ON)
+    # Offline is the default only when the pinned libc crate is already cached. A clean host would
+    # otherwise fail before it could fetch the single dependency; override with -DVECTOR_CARGO_OFFLINE=ON|OFF.
+    set(_cargo_home "$ENV{CARGO_HOME}")
+    if (NOT _cargo_home)
+        set(_cargo_home "$ENV{HOME}/.cargo")
+    endif ()
+    file(GLOB _cached_libc "${_cargo_home}/registry/src/*/libc-*")
+    if (_cached_libc)
+        set(_offline_default ON)
+    else ()
+        set(_offline_default OFF)
+    endif ()
+    option(VECTOR_CARGO_OFFLINE "Pass --offline to cargo" ${_offline_default})
     set(CARGO_FLAGS --locked --release --target ${RUST_TARGET} --target-dir ${RUST_OUT})
     if (VECTOR_CARGO_OFFLINE)
         list(APPEND CARGO_FLAGS --offline)
     endif ()
     file(GLOB RUST_SOURCES CONFIGURE_DEPENDS ${RUST_DIR}/src/*.rs)
+    # Termux's default cc is a host GCC and cannot link the Android target (and has no liblog).
+    # Use the NDK clang that AGP already selected for this build, matching minSdk 27.
+    set(CARGO_LINKER "${RUST_DIR}/aarch64-clang")
     add_custom_command(OUTPUT ${RUST_LIB}
-            COMMAND cargo build ${CARGO_FLAGS}
+            COMMAND ${CMAKE_COMMAND} -E env
+                    CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER=${CARGO_LINKER}
+                    CARGO_LINKER_CLANG=${CMAKE_C_COMPILER}
+                    cargo build ${CARGO_FLAGS}
             WORKING_DIRECTORY ${RUST_DIR}
             DEPENDS ${RUST_DIR}/Cargo.toml ${RUST_DIR}/Cargo.lock ${RUST_SOURCES}
             COMMENT "cargo build (${RUST_TARGET})" VERBATIM)
@@ -38,7 +55,9 @@ endif ()
 target_include_directories(${PROJECT_NAME} PUBLIC include)
 
 target_link_libraries(${PROJECT_NAME} native log)
-# Whole archive: nothing references zn_companion_module, the provider finds it with dlsym.
+# Whole archive: nothing references zn_companion_module, the provider finds it with dlsym. This is
+# the only link mode verified on device; a non-whole-archive variant remains untested and is not
+# exposed as a build option.
 if (RUST_LIB)
     target_link_libraries(${PROJECT_NAME} -Wl,--whole-archive ${RUST_LIB} -Wl,--no-whole-archive)
 endif ()

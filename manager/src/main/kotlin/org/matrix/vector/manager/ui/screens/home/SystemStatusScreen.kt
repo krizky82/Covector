@@ -2,6 +2,8 @@ package org.matrix.vector.manager.ui.screens.home
 
 import android.os.Build
 import android.content.Context
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -85,11 +87,11 @@ import org.matrix.vector.ui.theme.Mono
  * user of a root framework needs to know what broke and what it costs them, not merely that
  * something did. The whole page goes to the clipboard from the top bar.
  */
-@OptIn(ExperimentalMaterial3Api::class)
+/** Everything the old status page showed, as a block that sits inside a scrolling parent. */
 @Composable
-fun SystemStatusScreen(
-    onNavigateBack: () -> Unit,
+fun SystemStatusSection(
     onOpenCrash: () -> Unit,
+    snackbars: SnackbarHostState,
     viewModel: HomeViewModel = viewModel(factory = HomeViewModel.Factory),
 ) {
     val status by viewModel.status.collectAsStateWithLifecycle()
@@ -128,31 +130,15 @@ fun SystemStatusScreen(
     var crash by remember { mutableStateOf(CrashRecorder.newest(context)) }
     // The two switches below belong to the framework, so they are only live while it is.
     val daemonAlive = status.daemonUsable
-    val snackbars = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
     val copied = stringResource(UiR.string.copied)
     val shortcutRefused = stringResource(R.string.launcher_shortcut_refused)
     val installDone = stringResource(R.string.launcher_install_done)
 
-    Scaffold(
-        snackbarHost = { SharedSnackbarHost(snackbars) },
-        topBar = {
-            TopAppBar(
-                title = { Text(stringResource(R.string.system_status)) },
-                navigationIcon = {
-                    IconButton(onClick = onNavigateBack) {
-                        Icon(
-                            Icons.AutoMirrored.Rounded.ArrowBack,
-                            contentDescription = stringResource(R.string.back),
-                        )
-                    }
-                },
-                actions = {
-                    IconButton(
-                        onClick = {
-                            // Copied as it reads, headings and all — this text ends up pasted
-                            // into an issue, where the grouping is as useful as it is on screen.
-                            copyToClipboard(
+    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        TextButton(
+            onClick = {
+                copyToClipboard(
                                 context,
                                 englishSections.joinToString("\n\n") { (heading, items) ->
                                     heading +
@@ -165,91 +151,80 @@ fun SystemStatusScreen(
                                 },
                                 BuildConfig.MANAGER_PACKAGE_NAME,
                             )
-                            scope.launch { snackbars.show(copied, SnackbarTone.Success) }
-                        }
-                    ) {
-                        Icon(
-                            Icons.Rounded.ContentCopy,
-                            contentDescription = stringResource(UiR.string.action_copy_all),
-                        )
-                    }
-                },
-            )
-        }
-    ) { padding ->
-        LazyColumn(
-            modifier = Modifier.padding(padding),
-            contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 8.dp, bottom = 24.dp),
-            verticalArrangement = Arrangement.spacedBy(2.dp),
+                scope.launch { snackbars.show(copied, SnackbarTone.Success) }
+            }
         ) {
-            if (status.issues.isNotEmpty()) {
-                items(status.issues, key = { it.name }) { issue -> IssueCard(issue) }
-                item { Spacer(Modifier.height(4.dp)) }
-            }
-            crash?.let { report ->
-                item(key = "crashes") {
-                    CrashCard(
-                        report = report,
-                        onOpenTrace = onOpenCrash,
-                        onClear = {
-                            CrashRecorder.clear(context)
-                            crash = null
-                        },
-                    )
-                    Spacer(Modifier.height(4.dp))
-                }
-            }
-            sections.forEach { (heading, items) ->
-                item(key = "h:$heading") { SectionHeading(heading) }
-                items(items, key = { it.label }) { row -> InfoRow(row) }
-            }
-
-            // Framework behaviour, set from the screen that reports on the framework.
-            item {
-                Spacer(Modifier.height(8.dp))
-                HorizontalDivider()
+            Icon(Icons.Rounded.ContentCopy, contentDescription = null)
+            Spacer(Modifier.width(8.dp))
+            Text(stringResource(UiR.string.action_copy_all))
+        }
+        if (status.issues.isNotEmpty()) {
+            status.issues.forEach { issue -> IssueCard(issue) }
+            run { Spacer(Modifier.height(4.dp)) }
+        }
+        crash?.let { report ->
+            run {
+                CrashCard(
+                    report = report,
+                    onOpenTrace = onOpenCrash,
+                    onClear = {
+                        CrashRecorder.clear(context)
+                        crash = null
+                    },
+                )
                 Spacer(Modifier.height(4.dp))
             }
-            item {
-                FrameworkToggle(
-                    title = stringResource(R.string.status_notification),
-                    subtitle = stringResource(R.string.status_notification_summary),
-                    checked = statusNotification,
-                    enabled = daemonAlive,
-                    onCheckedChange = viewModel::setStatusNotification,
-                )
-            }
-            item {
-                FrameworkToggle(
-                    title = stringResource(R.string.force_launcher_icons),
-                    subtitle = stringResource(R.string.force_launcher_icons_summary),
-                    checked = hiddenIcon,
-                    enabled = daemonAlive,
-                    onCheckedChange = viewModel::setForcedLauncherIcons,
-                )
-            }
+        }
+        sections.forEach { (heading, items) ->
+            run { SectionHeading(heading) }
+            items.forEach { row -> InfoRow(row) }
+        }
 
-            // How to get back in. Only parasitically: installed, the manager has a launcher icon
-            // like any other app and none of this means anything.
-            if (presence.parasitic) {
-                item {
-                    Spacer(Modifier.height(20.dp))
-                    OpeningVectorCard(
-                        presence = presence,
-                        install = managerInstall,
-                        daemonAlive = daemonAlive,
-                        onCreateShortcut = {
-                            if (!viewModel.requestShortcut()) {
-                                scope.launch {
-                                    snackbars.show(shortcutRefused, SnackbarTone.Failure)
-                                }
+        // Framework behaviour, set from the screen that reports on the framework.
+        run {
+            Spacer(Modifier.height(8.dp))
+            HorizontalDivider()
+            Spacer(Modifier.height(4.dp))
+        }
+        run {
+            FrameworkToggle(
+                title = stringResource(R.string.status_notification),
+                subtitle = stringResource(R.string.status_notification_summary),
+                checked = statusNotification,
+                enabled = daemonAlive,
+                onCheckedChange = viewModel::setStatusNotification,
+            )
+        }
+        run {
+            FrameworkToggle(
+                title = stringResource(R.string.force_launcher_icons),
+                subtitle = stringResource(R.string.force_launcher_icons_summary),
+                checked = hiddenIcon,
+                enabled = daemonAlive,
+                onCheckedChange = viewModel::setForcedLauncherIcons,
+            )
+        }
+
+        // How to get back in. Only parasitically: installed, the manager has a launcher icon
+        // like any other app and none of this means anything.
+        if (presence.parasitic) {
+            run {
+                Spacer(Modifier.height(20.dp))
+                OpeningVectorCard(
+                    presence = presence,
+                    install = managerInstall,
+                    daemonAlive = daemonAlive,
+                    onCreateShortcut = {
+                        if (!viewModel.requestShortcut()) {
+                            scope.launch {
+                                snackbars.show(shortcutRefused, SnackbarTone.Failure)
                             }
-                        },
-                        onEnableNotification = { viewModel.setStatusNotification(true) },
-                        onInstall = viewModel::installManagerApp,
-                        onRemoveConflicting = viewModel::removeConflictingManager,
-                    )
-                }
+                        }
+                    },
+                    onEnableNotification = { viewModel.setStatusNotification(true) },
+                    onInstall = viewModel::installManagerApp,
+                    onRemoveConflicting = viewModel::removeConflictingManager,
+                )
             }
         }
     }
@@ -263,6 +238,39 @@ fun SystemStatusScreen(
         if (managerInstall !is ManagerInstallStep.Done) return@LaunchedEffect
         viewModel.acknowledgeManagerInstall()
         scope.launch { snackbars.show(installDone, SnackbarTone.Success) }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun SystemStatusScreen(
+    onNavigateBack: () -> Unit,
+    onOpenCrash: () -> Unit,
+) {
+    val snackbars = remember { SnackbarHostState() }
+    Scaffold(
+        snackbarHost = { SharedSnackbarHost(snackbars) },
+        topBar = {
+            TopAppBar(
+                title = { Text(stringResource(R.string.system_status)) },
+                navigationIcon = {
+                    IconButton(onClick = onNavigateBack) {
+                        Icon(
+                            Icons.AutoMirrored.Rounded.ArrowBack,
+                            contentDescription = stringResource(R.string.back),
+                        )
+                    }
+                },
+            )
+        },
+    ) { padding ->
+        Column(
+            Modifier.padding(padding)
+                .verticalScroll(rememberScrollState())
+                .padding(start = 20.dp, end = 20.dp, top = 8.dp, bottom = 24.dp)
+        ) {
+            SystemStatusSection(onOpenCrash = onOpenCrash, snackbars = snackbars)
+        }
     }
 }
 
@@ -493,7 +501,7 @@ private fun rootManagerName(presence: ManagerPresence): String =
         else -> stringResource(R.string.launcher_root_generic)
     }
 
-/** Must match `SECRET_CODE` in the daemon's VectorService, which is what actually answers it. */
+/** Must match `SECRET_CODE` in the daemon's CovectorService, which is what actually answers it. */
 private const val SECRET_CODE = "*#*#832867#*#*"
 
 /**

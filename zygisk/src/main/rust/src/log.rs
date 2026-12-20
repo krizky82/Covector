@@ -1,4 +1,4 @@
-//! Logging: `__android_log_write` with tag "VectorHyos" on Android; collected in memory in tests.
+//! Logging: `__android_log_write` with tag "CovectorHyos" on Android; collected in memory in tests.
 
 pub const INFO: i32 = 4;
 pub const WARN: i32 = 5;
@@ -12,7 +12,10 @@ pub fn log(prio: i32, msg: &str) {
     }
     // Interior NULs cannot occur in our messages, but never panic on one.
     let text = CString::new(msg.replace('\0', "?")).unwrap_or_default();
-    unsafe { __android_log_write(prio, c"VectorHyos".as_ptr(), text.as_ptr()) };
+    // Read the patched bytes through the shared accessor so the optimizer cannot bake a stale
+    // placeholder literal into the code.
+    let tag = CString::new(crate::protocol::install_token()).unwrap_or_default();
+    unsafe { __android_log_write(prio, tag.as_ptr(), text.as_ptr()) };
 }
 
 #[cfg(not(target_os = "android"))]

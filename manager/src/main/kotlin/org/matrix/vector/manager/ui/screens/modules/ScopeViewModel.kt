@@ -477,7 +477,23 @@ class ScopeViewModel(
                 // The daemon agrees: `ModuleDatabase.setModuleScope` stores a `system` row under
                 // user 0 whoever asked, and `ConfigCache` maps it to system_server without looking
                 // at whose module it was.
-                val withFramework = listOf(systemFrameworkEntry(apps)) + apps
+                val hooked =
+                    daemonClient
+                        .getHyperOSHookPackages()
+                        .getOrDefault(emptyArray())
+                        .mapNotNull { value ->
+                          val cut = value.lastIndexOf(':')
+                          if (cut <= 0) null
+                          else {
+                            val user = value.substring(cut + 1).toIntOrNull() ?: return@mapNotNull null
+                            value.substring(0, cut) to user
+                          }
+                        }
+                        .toHashSet()
+                val withFramework =
+                    (listOf(systemFrameworkEntry(apps)) + apps).map {
+                      it.copy(isHyperOSHooked = it.packageName to it.userId in hooked)
+                    }
                 allApps.value = withFramework
 
                 // Asked once per load rather than per row, and held here until the state is built

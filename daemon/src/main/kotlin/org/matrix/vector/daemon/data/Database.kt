@@ -7,7 +7,7 @@ import android.util.Log
 import java.io.File
 import org.matrix.vector.daemon.utils.FakeContext
 
-private const val TAG = "VectorDatabase"
+private const val TAG = "CovectorDatabase"
 private const val DB_VERSION = 5
 
 class Database(context: Context? = FakeContext()) :
@@ -22,7 +22,7 @@ class Database(context: Context? = FakeContext()) :
   }
 
   override fun onCreate(db: SQLiteDatabase) {
-    Log.i(TAG, "Creating new Vector database")
+    Log.i(TAG, "Creating new Covector database")
     db.execSQL(
         """
         CREATE TABLE IF NOT EXISTS modules (
@@ -130,7 +130,7 @@ class Database(context: Context? = FakeContext()) :
       runCatching { db.execSQL("ALTER TABLE `$table` RENAME TO `lsp_$table`;") }
     }
 
-    // Create Vector schema
+    // Create Covector schema
     onCreate(db)
 
     // Perform Data Migration

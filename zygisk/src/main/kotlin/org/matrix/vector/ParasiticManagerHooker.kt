@@ -25,7 +25,7 @@ import java.lang.reflect.Method
 import java.util.concurrent.ConcurrentHashMap
 import org.matrix.vector.ipc.IManagerService
 import org.matrix.vector.util.Utils
-import org.matrix.vector.impl.core.VectorServiceClient
+import org.matrix.vector.impl.core.CovectorServiceClient
 
 /** The "Parasite" logic. Injects the manager APK into a host process (shell). */
 @SuppressLint("StaticFieldLeak")
@@ -129,7 +129,7 @@ object ParasiticManagerHooker {
 
     /**
      * Passes the IPC binder to the Manager's internal [Constants] class so it can communicate back
-     * to the Vector system service.
+     * to the Covector system service.
      */
     private fun sendBinderToManager(classLoader: ClassLoader, binder: IBinder) {
         runCatching {
@@ -481,8 +481,8 @@ object ParasiticManagerHooker {
         return try {
             // Asked first: a process the daemon did not launch the manager into gets null here,
             // and there is no point opening the APK for it.
-            val managerBinder = VectorServiceClient.requestManagerService() ?: return false
-            VectorServiceClient.openManagerApk()!!.use { pfd ->
+            val managerBinder = CovectorServiceClient.requestManagerService() ?: return false
+            CovectorServiceClient.openManagerApk()!!.use { pfd ->
                 val managerService = IManagerService.Stub.asInterface(managerBinder)
 
                 if (isParasitic) {
@@ -507,7 +507,7 @@ object ParasiticManagerHooker {
                         },
                     )
                 }
-                Utils.logD("Vector manager injected successfully into process.")
+                Utils.logD("Covector manager injected successfully into process.")
                 true
             }
         } catch (e: Throwable) {

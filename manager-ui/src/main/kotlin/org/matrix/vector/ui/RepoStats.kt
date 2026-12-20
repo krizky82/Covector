@@ -42,7 +42,7 @@ fun compactCount(value: Int, locale: Locale): String =
  *
  * A standing fact about the project rather than a list item, so it is centred — that reads as a
  * footer rather than one more left-aligned row. Both hosts' Home screens show the same thing from the
- * same GitHub repository over the same layout: this is Vector's footer, and LSPatch renders it too.
+ * same GitHub repository over the same layout: this is Covector's footer, and LSPatch renders it too.
  * Counts format in the in-app locale via [currentLocale], so the language override reaches them.
  */
 @Composable

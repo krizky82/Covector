@@ -7,9 +7,9 @@ import io.github.libxposed.api.XposedInterface
 import java.util.Collections
 import java.util.WeakHashMap
 import org.matrix.vector.util.Utils
-import org.matrix.vector.impl.VectorLifecycleManager
+import org.matrix.vector.impl.CovectorLifecycleManager
 import org.matrix.vector.impl.di.LegacyPackageInfo
-import org.matrix.vector.impl.di.VectorBootstrap
+import org.matrix.vector.impl.di.CovectorBootstrap
 
 /** Safe reflection helper */
 private inline fun <reified T> Any.getFieldValue(name: String): T? {
@@ -94,7 +94,7 @@ object LoadedApkCtorHooker : XposedInterface.Hooker {
 
         val packageName = loadedApk.getFieldValue<String>("mPackageName") ?: return result
 
-        VectorBootstrap.withLegacy { delegate ->
+        CovectorBootstrap.withLegacy { delegate ->
             if (!delegate.isResourceHookingDisabled) {
                 val resDir = loadedApk.getFieldValue<String>("mResDir")
                 delegate.setPackageNameForResDir(packageName, resDir)
@@ -135,7 +135,7 @@ object LoadedApkCreateAppFactoryHooker : XposedInterface.Hooker {
                 loadedApk.getFieldValue<String>("mPackageName") ?: appInfo.packageName
             val ctx = PackageContextHelper.resolve(loadedApk, apkPackageName)
 
-            VectorLifecycleManager.dispatchPackageLoaded(
+            CovectorLifecycleManager.dispatchPackageLoaded(
                 ctx.packageName,
                 appInfo,
                 ctx.isFirstPackage,
@@ -171,7 +171,7 @@ object LoadedApkCreateCLHooker : XposedInterface.Hooker {
             // Dispatch Modern Lifecycle: onPackageReady
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
                 val appComponentFactory = loadedApk.getFieldValue<Any>("mAppComponentFactory")
-                VectorLifecycleManager.dispatchPackageReady(
+                CovectorLifecycleManager.dispatchPackageReady(
                     ctx.packageName,
                     appInfo,
                     ctx.isFirstPackage,
@@ -185,7 +185,7 @@ object LoadedApkCreateCLHooker : XposedInterface.Hooker {
             if (isInitialLoad) {
                 val mIncludeCode = loadedApk.getFieldValue<Boolean>("mIncludeCode") ?: true
                 if (ctx.isFirstPackage || mIncludeCode) {
-                    VectorBootstrap.withLegacy { delegate ->
+                    CovectorBootstrap.withLegacy { delegate ->
                         delegate.onPackageLoaded(
                             LegacyPackageInfo(
                                 ctx.legacyPackageName,

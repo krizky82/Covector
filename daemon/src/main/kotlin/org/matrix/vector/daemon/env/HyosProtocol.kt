@@ -23,7 +23,22 @@ import java.nio.charset.StandardCharsets
  * whenever a limit would be violated; callers must treat that as failure.
  */
 object HyosProtocol {
-  const val DAEMON_SOCKET_PATH = "/data/adb/vector/hyos/hyos.sock"
+  /**
+   * Per-install secret. The installer patches the placeholder in the native library and the
+   * Zygisk .so with one fresh value; the daemon reads it back through Dex2OatServer at startup,
+   * because DEX entries in the APK are compressed and cannot be patched in place.
+   */
+  const val DEFAULT_TOKEN = "5291374ceda0aef7c5d86cd2a4f6a3ac"
+  @Volatile var token: String = DEFAULT_TOKEN
+    private set
+
+  fun configure(value: String) {
+    if (value.length == DEFAULT_TOKEN.length && value.all { it.isLetterOrDigit() }) token = value
+  }
+
+  // A bare per-install token carries no framework name; the parent is KernelSU's module root.
+  val STATE_ROOT: String get() = "/data/adb/" + token
+  val DAEMON_SOCKET_PATH: String get() = STATE_ROOT + "/s"
 
   const val MAGIC = 0x32485856 // "VXH2" little-endian
   const val TYPE_REQUEST = 1

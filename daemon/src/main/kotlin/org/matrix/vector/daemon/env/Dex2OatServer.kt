@@ -15,9 +15,9 @@ import java.nio.file.Files
 import java.nio.file.Paths
 import kotlinx.coroutines.launch
 import org.matrix.vector.ipc.IManagerService
-import org.matrix.vector.daemon.VectorDaemon
+import org.matrix.vector.daemon.CovectorDaemon
 
-private const val TAG = "VectorDex2Oat"
+private const val TAG = "CovectorDex2Oat"
 
 // Wrapper states mirrored directly from the IManagerService AIDL contract.
 val DEX2OAT_OK = IManagerService.DEX2OAT_OK
@@ -45,11 +45,14 @@ object Dex2OatServer {
       d32: String?,
       r64: String?,
       d64: String?
-  )
+  ): Boolean
 
   private external fun setSockCreateContext(context: String?): Boolean
 
   private external fun getSockPath(): String
+
+  /** The install-time secret embedded in the native library, shared with the Zygisk companion. */
+  fun installedToken(): String = getSockPath()
 
   /** The nodes whose writes mean the SELinux state this daemon depends on may have moved. */
   private val SELINUX_NODES = listOf("/sys/fs/selinux/enforce", "/sys/fs/selinux/policy")
@@ -135,8 +138,8 @@ object Dex2OatServer {
       checkAndAddDex2Oat("/apex/com.android.art/bin/dex2oatd64")
     }
 
-    openDex2oat(4, "/data/adb/modules/zygisk_vector/bin/liboat_hook32.so")
-    openDex2oat(5, "/data/adb/modules/zygisk_vector/bin/liboat_hook64.so")
+    openDex2oat(4, "/data/adb/modules/zygisk_covector/bin/liboat_hook32.so")
+    openDex2oat(5, "/data/adb/modules/zygisk_covector/bin/liboat_hook64.so")
   }
 
   private fun hasSePolicyErrors(): Boolean {
@@ -186,7 +189,10 @@ object Dex2OatServer {
             }
           }
         }
-        .onFailure { dex2oatArray[dex2oatArray.indexOf(path)] = null }
+        .onFailure {
+          val at = dex2oatArray.indexOf(path)
+          if (at >= 0) dex2oatArray[at] = null
+        }
   }
 
   private fun notMounted(): Boolean {
@@ -205,25 +211,23 @@ object Dex2OatServer {
     return false
   }
 
-  private fun doMount(enabled: Boolean) {
-    doMountNative(enabled, dex2oatArray[0], dex2oatArray[1], dex2oatArray[2], dex2oatArray[3])
-  }
+  private fun doMount(enabled: Boolean): Boolean =
+      doMountNative(enabled, dex2oatArray[0], dex2oatArray[1], dex2oatArray[2], dex2oatArray[3])
 
   fun start() {
-    if (notMounted()) {
-      doMount(true)
-      if (notMounted()) {
-        doMount(false)
-        compatibility = DEX2OAT_MOUNT_FAILED
-        return
-      }
+    // Trust the mount child's exit status. Re-statting the target here is both slower and wrong
+    // under path-redirection modules, which can hide a successful bind mount from this process.
+    if (notMounted() && !doMount(true)) {
+      doMount(false)
+      compatibility = DEX2OAT_MOUNT_FAILED
+      return
     }
 
     SelinuxObserver.startWatching()
     onSelinuxEvent()
 
     // Run the socket accept loop in an IO coroutine
-    VectorDaemon.scope.launch { runSocketLoop() }
+    CovectorDaemon.scope.launch { runSocketLoop() }
   }
 
   private fun runSocketLoop() {
@@ -258,10 +262,20 @@ object Dex2OatServer {
               server.accept().use { client ->
                 val input = client.inputStream
                 val output = client.outputStream
-                val id = input.read()
+                // The wrapper uses write_int/read_int: both the request id and the sync word are
+                // 32-bit little-endian integers, not single bytes.
+                val idBytes = ByteArray(Int.SIZE_BYTES)
+                if (input.read(idBytes) != Int.SIZE_BYTES) return@use
+                val id = java.nio.ByteBuffer.wrap(idBytes).order(java.nio.ByteOrder.LITTLE_ENDIAN).int
                 if (id in fdArray.indices && fdArray[id] != null) {
                   client.setFileDescriptorsForSend(arrayOf(fdArray[id]!!))
-                  output.write(1)
+                  output.write(
+                      java.nio.ByteBuffer.allocate(Int.SIZE_BYTES)
+                          .order(java.nio.ByteOrder.LITTLE_ENDIAN)
+                          .putInt(1)
+                          .array()
+                  )
+                  output.flush()
                 }
               }
             }

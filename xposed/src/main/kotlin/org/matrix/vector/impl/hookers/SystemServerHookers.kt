@@ -1,10 +1,10 @@
 package org.matrix.vector.impl.hookers
 
 import io.github.libxposed.api.XposedInterface
-import org.matrix.vector.impl.VectorLifecycleManager
-import org.matrix.vector.impl.core.VectorDeopter
-import org.matrix.vector.impl.di.VectorBootstrap
-import org.matrix.vector.impl.hooks.VectorHookBuilder
+import org.matrix.vector.impl.CovectorLifecycleManager
+import org.matrix.vector.impl.core.CovectorDeopter
+import org.matrix.vector.impl.di.CovectorBootstrap
+import org.matrix.vector.impl.hooks.CovectorHookBuilder
 
 /**
  * Intercepts the system server initialization process to deoptimize targets and attach bootstrap
@@ -37,7 +37,7 @@ object HandleSystemServerProcessHooker : XposedInterface.Hooker {
         systemServerCL = classLoader
 
         // Deoptimize heavily inlined system server paths
-        VectorDeopter.deoptSystemServerMethods(classLoader)
+        CovectorDeopter.deoptSystemServerMethods(classLoader)
 
         if (!isLate) {
             // Dynamically locate and hook the bootstrap service initializer
@@ -51,7 +51,7 @@ object HandleSystemServerProcessHooker : XposedInterface.Hooker {
 
             // Ensure we can hook the private method
             startMethod.isAccessible = true
-            VectorHookBuilder(startMethod).intercept(StartBootstrapServicesHooker)
+            CovectorHookBuilder(startMethod).intercept(StartBootstrapServicesHooker)
         }
 
         callback?.onSystemServerLoaded(classLoader)
@@ -69,9 +69,9 @@ object StartBootstrapServicesHooker : XposedInterface.Hooker {
     /** Dispatches module loading events. */
     fun dispatchSystemServerLoaded(classLoader: ClassLoader) {
         // Dispatch to modern framework modules
-        VectorLifecycleManager.dispatchSystemServerStarting(classLoader)
+        CovectorLifecycleManager.dispatchSystemServerStarting(classLoader)
 
         // Dispatch to legacy framework modules
-        VectorBootstrap.withLegacy { delegate -> delegate.onSystemServerLoaded(classLoader) }
+        CovectorBootstrap.withLegacy { delegate -> delegate.onSystemServerLoaded(classLoader) }
     }
 }

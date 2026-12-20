@@ -73,7 +73,16 @@ interface IManagerService {
      * transaction ids follow declaration order, this number is the only thing standing between a
      * mismatched pair and a call that lands on the wrong method.</p>
      */
-    const int PROTOCOL_VERSION = 3;
+    const int PROTOCOL_VERSION = 4;
+
+    /** HyperOS runtime never attempted on this boot, or the token was never read. */
+    const int HYOS_UNAVAILABLE = 0;
+    /** Companion socket is listening and the scope snapshot is valid. */
+    const int HYOS_READY = 1;
+    /** A start was attempted but the socket failed/stopped or the snapshot is unreadable. */
+    const int HYOS_DEGRADED = 2;
+    /** Disabled because the install token is missing or invalid. */
+    const int HYOS_DISABLED = 3;
 
     /**
      * Which generation of this interface the daemon implements, never below 1.
@@ -116,7 +125,7 @@ interface IManagerService {
      * The build stamp, or null when this build recorded none.
      *
      * <p>Names where the build came from as well as what commit it was made from -
-     * {@code 93d66473-JingMatrix-Vector} from CI, {@code 93d66473} from a clean local tree,
+     * {@code 93d66473-JingMatrix-Covector} from CI, {@code 93d66473} from a clean local tree,
      * {@code 93d66473+thinkpad} from a modified one. The commit always leads, so a caller that
      * wants only that takes the head and not the whole string; {@code -} is followed by the
      * repository holding that commit, {@code +} by the machine holding changes that no repository
@@ -799,4 +808,15 @@ interface IManagerService {
 
     /** APatch. */
     const int ROOT_APATCH = 5;
+
+    // ---- HyperOS runtime status (protocol 4) ---------------------------------------------------
+
+    /** One of the HYOS_* constants above. */
+    int getHyperOSRuntimeState();
+
+    /** Apps with at least one enabled scoped module, or -1 unless the state is HYOS_READY. */
+    int getHyperOSScopedAppCount();
+
+    /** "package:userId" targets with an enabled native_init module. Empty when unavailable. */
+    String[] getHyperOSHookPackages();
 }

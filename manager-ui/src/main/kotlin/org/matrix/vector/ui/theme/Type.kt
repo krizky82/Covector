@@ -10,7 +10,7 @@ import androidx.compose.ui.unit.sp
  *
  * Commit SHAs, version codes, package names and log lines are things a user compares character by
  * character. Proportional digits make that harder, so [Mono] is used for them rather than bending
- * the body styles. A copy of Vector's `VectorMono`, kept here so the shared store screen does not
+ * the body styles. A copy of Covector's `CovectorMono`, kept here so the shared store screen does not
  * reach back into either app's theme.
  */
 val Mono: TextStyle =

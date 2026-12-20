@@ -7,6 +7,7 @@ import android.util.Log
 import hidden.HiddenApiBridge
 import java.io.File
 import java.nio.file.Files
+import java.nio.file.Path
 import java.nio.file.Paths
 import java.nio.file.attribute.PosixFilePermissions
 import java.util.UUID
@@ -15,7 +16,7 @@ import kotlinx.coroutines.launch
 import org.matrix.vector.ipc.IManagerService
 import org.matrix.vector.ipc.LoadedModule
 import org.matrix.vector.daemon.BuildConfig
-import org.matrix.vector.daemon.VectorDaemon
+import org.matrix.vector.daemon.CovectorDaemon
 import org.matrix.vector.daemon.ipc.FrameworkService
 import org.matrix.vector.daemon.ipc.InjectedModuleService
 import org.matrix.vector.daemon.ipc.ModuleAppService
@@ -24,7 +25,7 @@ import org.matrix.vector.daemon.utils.InstallerVerifier
 import org.matrix.vector.daemon.utils.applySqliteHelperWorkaround
 import org.matrix.vector.daemon.utils.getRealUsers
 
-private const val TAG = "VectorConfigCache"
+private const val TAG = "CovectorConfigCache"
 
 object ConfigCache {
   // Module preference operations are delegated to PreferenceStore
@@ -51,7 +52,7 @@ object ConfigCache {
   private val rebuildLock = Any()
 
   init {
-    VectorDaemon.scope.launch {
+    CovectorDaemon.scope.launch {
       for (request in cacheUpdateChannel) {
         // Guarded, because the loop *is* the mechanism. A throw escaping here ends the `for`, the
         // coroutine completes, and every later requestCacheUpdate() drops its request into a
@@ -110,17 +111,30 @@ object ConfigCache {
     synchronized(this) { state = state.copy(managerUid = resolved ?: -1) }
   }
 
+  /**
+   * Only a single, plain child of /data/misc is a valid misc root. A preference is writable from
+   * module-owned storage, and this path is later used for root recursive deletes and writes, so a
+   * stored value must never be allowed to point at /data or at a traversal outside /data/misc.
+   */
+  private fun sanitizeMiscPath(value: String?): Path? {
+    if (value == null) return null
+    val path = runCatching { Paths.get(value) }.getOrNull() ?: return null
+    val normalized = path.normalize()
+    if (!normalized.isAbsolute || normalized.parent != Paths.get("/data/misc")) return null
+    val name = normalized.fileName?.toString() ?: return null
+    if (name.isBlank() || name == "." || name == ".." || name.contains('/') || name.contains('\\')) return null
+    return normalized
+  }
+
   private fun setupMiscPath() {
     if (state.miscPath != null) return
 
     val pathStr = PreferenceStore.getModulePrefs("lspd", 0, "config")["misc_path"] as? String
     val path =
-        if (pathStr == null) {
+        sanitizeMiscPath(pathStr) ?: run {
           val newPath = Paths.get("/data/misc", UUID.randomUUID().toString())
           PreferenceStore.updateModulePref("lspd", 0, "config", "misc_path", newPath.toString())
           newPath
-        } else {
-          Paths.get(pathStr)
         }
     synchronized(this) { state = state.copy(miscPath = path) }
 
@@ -262,7 +276,8 @@ object ConfigCache {
           return@forEach
         }
 
-        val realApkPath = getModuleApkPath(appInfo!!)
+        val moduleZip = getModuleZip(appInfo!!)
+        val realApkPath = moduleZip?.first
         if (realApkPath == null) {
           // Installed, enabled, and not loadable. Deleting the row here would silently un-enable a
           // module the user did enable, and they would find the switch off with no reason given.
@@ -274,7 +289,9 @@ object ConfigCache {
         apkPath = realApkPath
         obsoletePaths[pkgName] = realApkPath
 
-        FileSystem.readStaticScope(apkPath)?.let { newStaticScopes[pkgName] = it }
+        moduleZip.second.use { zip ->
+          FileSystem.readStaticScope(zip)?.let { newStaticScopes[pkgName] = it }
+        }
 
         when (val loaded = FileSystem.loadModule(apkPath, state.isDexObfuscateEnabled)) {
           is ModuleLoad.Loaded -> {
@@ -577,20 +594,40 @@ object ConfigCache {
         FileSystem.stageNativeLibraries(misc, module.packageName, module.apkPath)
   }
 
-  fun getModuleApkPath(info: ApplicationInfo): String? {
+  fun getModuleApkPath(info: ApplicationInfo): String? =
+      getModuleZip(info)?.let { pathAndZip ->
+        pathAndZip.second.close()
+        pathAndZip.first
+      }
+
+  /**
+   * The module APK and its still-open ZipFile. The rebuild path uses the open zip for both the
+   * static-scope list and the module body instead of reopening the same APK twice.
+   */
+  private fun getModuleZip(info: ApplicationInfo): Pair<String, java.util.zip.ZipFile>? {
     val apks = mutableListOf<String>()
     info.sourceDir?.let { apks.add(it) }
     info.splitSourceDirs?.let { apks.addAll(it) }
 
-    return apks.firstOrNull { apk ->
-      runCatching {
-            java.util.zip.ZipFile(apk).use { zip ->
-              zip.getEntry("META-INF/xposed/java_init.list") != null ||
-                  zip.getEntry("assets/xposed_init") != null
-            }
-          }
-          .getOrDefault(false)
+    for (apk in apks) {
+      val z =
+          runCatching { java.util.zip.ZipFile(apk) }
+              .onFailure { Log.w(TAG, "Cannot inspect $apk as a module", it) }
+              .getOrNull() ?: continue
+      val isModule =
+          try {
+                z.getEntry("META-INF/xposed/java_init.list") != null ||
+                    z.getEntry("assets/xposed_init") != null ||
+                    z.getEntry("META-INF/xposed/native_init.list") != null ||
+                    z.getEntry("assets/native_init") != null
+              } catch (e: Throwable) {
+                Log.w(TAG, "Cannot inspect $apk as a module", e)
+                false
+              }
+      if (isModule) return apk to z
+      z.close()
     }
+    return null
   }
 
   fun getInstalledModules(): List<ApplicationInfo> {

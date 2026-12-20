@@ -15,7 +15,7 @@ import org.matrix.vector.daemon.*
 import org.matrix.vector.daemon.data.FileSystem
 import org.matrix.vector.daemon.ipc.CliHandler
 
-private const val TAG = "VectorCliSever"
+private const val TAG = "CovectorCliSever"
 
 object CliSocketServer {
 
@@ -51,7 +51,7 @@ object CliSocketServer {
         while (!Thread.currentThread().isInterrupted) {
           try {
             val clientSocket = server.accept()
-            VectorDaemon.scope.launch { handleClient(clientSocket) }
+            CovectorDaemon.scope.launch { handleClient(clientSocket) }
           } catch (e: IOException) {
             if (Thread.currentThread().isInterrupted) break
             Log.w(TAG, "Error accepting client", e)
@@ -73,7 +73,7 @@ object CliSocketServer {
       }
     }
 
-    serverThread.name = "VectorCliListener"
+    serverThread.name = "CovectorCliListener"
     serverThread.priority = Thread.MIN_PRIORITY
     serverThread.start()
   }
@@ -92,7 +92,7 @@ object CliSocketServer {
       }
 
       val requestJson = input.readUTF()
-      val request = VectorIPC.gson.fromJson(requestJson, CliRequest::class.java)
+      val request = CovectorIPC.gson.fromJson(requestJson, CliRequest::class.java)
 
       // Intercept Log Streaming specifically before CliHandler
       if (request.command == "log" && request.action == "stream") {
@@ -101,7 +101,7 @@ object CliSocketServer {
 
         if (logFile != null && logFile.exists()) {
           val response = CliResponse(success = true, isFdAttached = true)
-          output.writeUTF(VectorIPC.gson.toJson(response))
+          output.writeUTF(CovectorIPC.gson.toJson(response))
 
           // Open file and get raw FileDescriptor
           val fis = FileInputStream(logFile)
@@ -115,14 +115,14 @@ object CliSocketServer {
           return
         } else {
           output.writeUTF(
-              VectorIPC.gson.toJson(CliResponse(success = false, error = "Log file not found.")))
+              CovectorIPC.gson.toJson(CliResponse(success = false, error = "Log file not found.")))
           return
         }
       }
 
       // Standard commands go to CliHandler as usual
       val response = CliHandler.execute(request)
-      output.writeUTF(VectorIPC.gson.toJson(response))
+      output.writeUTF(CovectorIPC.gson.toJson(response))
     } finally {
       socket.close()
     }

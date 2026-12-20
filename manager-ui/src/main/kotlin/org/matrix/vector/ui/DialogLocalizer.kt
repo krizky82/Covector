@@ -15,7 +15,7 @@ import androidx.compose.ui.Modifier
  *
  * The override cannot be re-applied around the call, because the crossing happens inside it. So the
  * shared sheets wrap their content in `LocalDialogLocalizer.current { … }`; a host that localises
- * (Vector) provides a wrapper that re-applies its override, and a host that does not (LSPatch)
+ * (Covector) provides a wrapper that re-applies its override, and a host that does not (LSPatch)
  * leaves the identity default. Read inside the sheet, the local still carries the host's value —
  * Compose's own composition locals propagate into the subcomposition even though the Android
  * context ones were reset.

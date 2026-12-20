@@ -14,10 +14,10 @@ import java.nio.file.Files
 import java.nio.file.LinkOption
 import java.nio.file.Paths
 import kotlinx.coroutines.launch
-import org.matrix.vector.daemon.VectorDaemon
+import org.matrix.vector.daemon.CovectorDaemon
 import org.matrix.vector.daemon.data.FileSystem
 
-private const val TAG = "VectorLogcat"
+private const val TAG = "CovectorLogcat"
 private const val FD_MODE =
     ParcelFileDescriptor.MODE_WRITE_ONLY or
         ParcelFileDescriptor.MODE_CREATE or
@@ -71,7 +71,7 @@ object LogcatMonitor {
   }
 
   private fun dumpPropsAndDmesg() {
-    VectorDaemon.scope.launch {
+    CovectorDaemon.scope.launch {
       // Filter privacy props by temporarily assuming an untrusted context
       runCatching {
             SELinux.setFSCreateContext("u:object_r:app_data_file:s0")
@@ -93,7 +93,7 @@ object LogcatMonitor {
   fun start() {
     if (isRunning) return
     isRunning = true
-    VectorDaemon.scope.launch {
+    CovectorDaemon.scope.launch {
       runCatching {
             Log.i(TAG, "Logcat daemon starting")
             runLogcat() // Blocks until the native logcat process dies

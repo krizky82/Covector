@@ -65,7 +65,7 @@ data class GhRepo(
 /**
  * How a commit subject is classified.
  *
- * Vector writes plain imperative subjects rather than conventional-commit prefixes, so the leading
+ * Covector writes plain imperative subjects rather than conventional-commit prefixes, so the leading
  * verb is what gets read. Over the newest 300 commits that verb is a fix or a dependency bump
  * almost half the time, which is why those two have categories of their own.
  */

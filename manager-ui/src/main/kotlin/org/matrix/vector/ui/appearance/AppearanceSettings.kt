@@ -7,7 +7,7 @@ import kotlinx.coroutines.flow.StateFlow
  * reaching into either app's preference store.
  *
  * Each choice is a [StateFlow] the sheet observes plus a setter it calls; every host already keeps
- * these as flows (Vector in its settings repository, LSPatch in its preferences), so binding one is
+ * these as flows (Covector in its settings repository, LSPatch in its preferences), so binding one is
  * only a matter of implementing this.
  */
 interface AppearanceSettings {

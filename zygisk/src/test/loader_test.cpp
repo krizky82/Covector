@@ -259,6 +259,23 @@ static void SendFrameWithFds(int fd, const std::vector<uint8_t>& bytes, const st
     assert(sendmsg(fd, &m, MSG_NOSIGNAL) == static_cast<ssize_t>(bytes.size()));
 }
 
+// Sends more fds than the receiver's fixed control buffer allows (hostile-frame test).
+static void SendFrameWithManyFds(int fd, const std::vector<uint8_t>& bytes, const std::vector<int>& fds) {
+    iovec iov{const_cast<uint8_t*>(bytes.data()), bytes.size()};
+    std::vector<char> cbuf(CMSG_SPACE(sizeof(int) * fds.size()));
+    msghdr m{};
+    m.msg_iov = &iov;
+    m.msg_iovlen = 1;
+    m.msg_control = cbuf.data();
+    m.msg_controllen = cbuf.size();
+    cmsghdr* c = CMSG_FIRSTHDR(&m);
+    c->cmsg_level = SOL_SOCKET;
+    c->cmsg_type = SCM_RIGHTS;
+    c->cmsg_len = static_cast<size_t>(CMSG_LEN(sizeof(int) * fds.size()));
+    memcpy(CMSG_DATA(c), fds.data(), sizeof(int) * fds.size());
+    assert(sendmsg(fd, &m, MSG_NOSIGNAL) == static_cast<ssize_t>(bytes.size()));
+}
+
 // Reads exactly n bytes from the companion side (blocking with a short poll bound).
 static bool ReadN(int fd, uint8_t* buf, size_t n) {
     size_t got = 0;
@@ -273,6 +290,9 @@ static bool ReadN(int fd, uint8_t* buf, size_t n) {
 }
 static uint32_t U32(const uint8_t* p) {
     return p[0] | p[1] << 8 | p[2] << 16 | static_cast<uint32_t>(p[3]) << 24;
+}
+static void PutU32ForTest(std::vector<uint8_t>& v, size_t off, uint32_t x) {
+    for (int i = 0; i < 4; ++i) v[off + i] = static_cast<uint8_t>(x >> (8 * i));
 }
 static bool ReadFrame(int fd, std::vector<uint8_t>* out) {
     out->assign(12, 0);
@@ -392,7 +412,7 @@ static void MalformedEntries_NotLoaded_DoneStillSent() {
     Run(api, MakeEnv());
     ExpectRequest(10123, "com.miui.weather2", "com.miui.weather2:remote");
     ExpectAck();
-    assert(g_dlopen_calls.size() == 1 && g_dlopen_calls[0].name == "/vxh/p/ok.so");
+    assert(g_dlopen_calls.size() == 1 && g_dlopen_calls[0].name == "/5291374ceda0aef7c5d86cd2a4f6a3ac/p/ok.so");
     assert(a.AllWritersClosed() && b.AllWritersClosed() && c.AllWritersClosed());
     assert(d.AllWritersClosed() && e.AllWritersClosed());
     assert((ReadDones() == std::vector<std::string>{"nocolon", "p:../x.so", "p:a/b.so",
@@ -413,9 +433,9 @@ static void NativeInit_CallbackRegisteredAndReplayed() {
     ExpectRequest(10123, "com.miui.weather2", "com.miui.weather2:remote");
     ExpectAck();
     assert(g_dlopen_calls.size() == 2);
-    assert(g_dlopen_calls[0].name == "/vxh/com.a.b/libfoo.so");
+    assert(g_dlopen_calls[0].name == "/5291374ceda0aef7c5d86cd2a4f6a3ac/com.a.b/libfoo.so");
     assert(g_dlopen_calls[0].ino == a.ino);
-    assert(g_dlopen_calls[1].name == "/vxh/com.c.d/libbar.so");
+    assert(g_dlopen_calls[1].name == "/5291374ceda0aef7c5d86cd2a4f6a3ac/com.c.d/libbar.so");
     assert(g_dlopen_calls[1].ino == b.ino);
     assert((g_dlsym_names == std::vector<std::string>{"native_init", "native_init"}));
     assert(g_init_calls.size() == 2);
@@ -424,9 +444,9 @@ static void NativeInit_CallbackRegisteredAndReplayed() {
     // Replay: callback 0 registered while lib 0 was loaded -> sees lib 0 (not yet lib 1 ...).
     int cb0_self = 0, cb1_self = 0, cb1_sees_lib0 = 0;
     for (const auto& c : g_cb_calls) {
-        if (c.cb == 1 && c.name == "/vxh/com.a.b/libfoo.so" && c.handle == &g_handles[0]) ++cb1_sees_lib0;
-        if (c.cb == 0 && c.name == "/vxh/com.a.b/libfoo.so" && c.handle == &g_handles[0]) ++cb0_self;
-        if (c.cb == 1 && c.name == "/vxh/com.c.d/libbar.so" && c.handle == &g_handles[1]) ++cb1_self;
+        if (c.cb == 1 && c.name == "/5291374ceda0aef7c5d86cd2a4f6a3ac/com.a.b/libfoo.so" && c.handle == &g_handles[0]) ++cb1_sees_lib0;
+        if (c.cb == 0 && c.name == "/5291374ceda0aef7c5d86cd2a4f6a3ac/com.a.b/libfoo.so" && c.handle == &g_handles[0]) ++cb0_self;
+        if (c.cb == 1 && c.name == "/5291374ceda0aef7c5d86cd2a4f6a3ac/com.c.d/libbar.so" && c.handle == &g_handles[1]) ++cb1_self;
     }
     assert(cb0_self == 1 && cb1_self == 1);
     assert(cb1_sees_lib0 == 1);  // a later module's callback is told about the earlier module's lib
@@ -481,8 +501,8 @@ static void SameLibNameTwoModules_DistinctLinkerNames() {
     ExpectRequest(10123, "com.miui.weather2", "com.miui.weather2:remote");
     ExpectAck();
     assert(g_dlopen_calls.size() == 2);
-    assert(g_dlopen_calls[0].name == "/vxh/a/libX.so");
-    assert(g_dlopen_calls[1].name == "/vxh/b/libX.so");
+    assert(g_dlopen_calls[0].name == "/5291374ceda0aef7c5d86cd2a4f6a3ac/a/libX.so");
+    assert(g_dlopen_calls[1].name == "/5291374ceda0aef7c5d86cd2a4f6a3ac/b/libX.so");
     assert(g_init_calls.size() == 2);
     assert((ReadDones() == std::vector<std::string>{"a:libX.so", "b:libX.so"}));
 }
@@ -492,7 +512,7 @@ static void ModulePkgIsUpToLastColon() {
     assert(ModulePkgFromId("a:b:libX.so") == "a:b");
     assert(ModulePkgFromId("com.a:libX.so") == "com.a");
     assert(ModulePkgFromId("nocolon").empty());
-    assert(LinkerNameFor("p:q", "libX.so") == "/vxh/p/libX.so");
+    assert(LinkerNameFor("p:q", "libX.so") == "/5291374ceda0aef7c5d86cd2a4f6a3ac/p/libX.so");
 }
 
 // (e) dlopen failure for one entry: others still processed, kDone for both.
@@ -809,7 +829,39 @@ static void AckSendFails_NothingLoaded() {
     assert(IsClosedFd(g_companion_fd));
 }
 
+static void HostileReply_OversizeDeclaredLength_NoLoad() {
+    Reset();
+    ZygiskNextAPI api = MakeApi();
+    std::vector<uint8_t> head(12, 0);
+    PutU32ForTest(head, 0, kMagic);
+    PutU32ForTest(head, 4, static_cast<uint32_t>(MsgType::kReply));
+    PutU32ForTest(head, 8, 0xFFFFFFFFu);  // a length the receiver must reject before allocating
+    SendFrameWithFds(g_peer, head, {});
+    Run(api, MakeEnv());
+    ExpectRequest(10123, "com.miui.weather2", "com.miui.weather2:remote");
+    assert(g_dlopen_calls.empty());
+    assert(g_init_calls.empty());
+    assert(IsClosedFd(g_companion_fd));
+}
+
+static void HostileReply_TooManyFds_AllClosed_NoLoad() {
+    Reset();
+    ZygiskNextAPI api = MakeApi();
+    std::vector<PipeLib> libs(kMaxModules + 1);
+    std::vector<int> writers;
+    for (auto& lib : libs) writers.push_back(lib.w);
+    SendFrameWithManyFds(g_peer, EncodeReply({}), writers);
+    Run(api, MakeEnv());
+    ExpectRequest(10123, "com.miui.weather2", "com.miui.weather2:remote");
+    assert(g_dlopen_calls.empty());
+    assert(g_init_calls.empty());
+    for (auto& lib : libs) assert(lib.AllWritersClosed());  // no fd leaked
+    assert(IsClosedFd(g_companion_fd));
+}
+
 int main() {
+    HostileReply_OversizeDeclaredLength_NoLoad();
+    HostileReply_TooManyFds_AllClosed_NoLoad();
     NonTargetUid_NoCompanionCall();
     CompanionFdNegative_NoLoad();
     ReplyEmpty_NoLoad();

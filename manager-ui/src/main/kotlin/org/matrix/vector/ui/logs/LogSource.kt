@@ -16,14 +16,14 @@ enum class LogResetKind {
  * Everything the shared Logs screen needs from its host, so the screen and its view model can be
  * identical across two very different backends.
  *
- * A host keeps two streams — the primary one (Vector's module log, LSPatch's framework-filtered
- * logcat) and the verbose one (Vector's full daemon log, LSPatch's unfiltered logcat) — selected by
+ * A host keeps two streams — the primary one (Covector's module log, LSPatch's framework-filtered
+ * logcat) and the verbose one (Covector's full daemon log, LSPatch's unfiltered logcat) — selected by
  * the `verbose` flag throughout. Each opens as a windowed [LogContent] reader; the screen's paging,
  * filtering and rendering are written against that alone.
  *
  * The capability flags let one screen serve both hosts honestly: a host advertises only what it can
  * actually do, and the screen hides the controls for the rest rather than offering a button that
- * fails. Vector can configure verbose logging; LSPatch cannot. Both rotate a part (Vector's daemon
+ * fails. Covector can configure verbose logging; LSPatch cannot. Both rotate a part (Covector's daemon
  * and LSPatch's shell collector each open a fresh part without deleting the old one) and both save a
  * zip bug-report archive.
  */
@@ -45,8 +45,8 @@ interface LogSource {
      * Opens a stream for reading. [part] names a rotated part, or null for the live tail.
      *
      * The three outcomes map to three screen states: a failed [Result] is the source being
-     * unreachable (Vector: daemon down; LSPatch: Shizuku unavailable); a success carrying null is
-     * reachable-but-no-file (Vector's daemon has opened none yet); a success carrying a reader is
+     * unreachable (Covector: daemon down; LSPatch: Shizuku unavailable); a success carrying null is
+     * reachable-but-no-file (Covector's daemon has opened none yet); a success carrying a reader is
      * the normal case, whose emptiness is then the reader's own `lineCount == 0`.
      */
     suspend fun open(verbose: Boolean, part: String?): Result<LogContent?>

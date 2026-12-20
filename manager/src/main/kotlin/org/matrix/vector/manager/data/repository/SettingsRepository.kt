@@ -28,6 +28,14 @@ class SettingsRepository(context: Context) : StoreSettings, NetworkSettings {
     private val _themeMode = MutableStateFlow(prefs.getString("theme_mode", "system") ?: "system")
     val themeMode: StateFlow<String> = _themeMode.asStateFlow()
 
+    private val _themeVariant = MutableStateFlow(prefs.getString("theme_variant", "material") ?: "material")
+    val themeVariant: StateFlow<String> = _themeVariant.asStateFlow()
+
+    fun setThemeVariant(variant: String) {
+        prefs.edit().putString("theme_variant", variant).apply()
+        _themeVariant.value = variant
+    }
+
     private val _dynamicColor = MutableStateFlow(prefs.getBoolean("dynamic_color", true))
     val dynamicColor: StateFlow<Boolean> = _dynamicColor.asStateFlow()
 
@@ -65,7 +73,7 @@ class SettingsRepository(context: Context) : StoreSettings, NetworkSettings {
      *
      * On by default. The mirrors this app depends on are the ones a network is most likely to
      * resolve wrongly or not at all, and someone whose Store is empty because of it has no reason
-     * to suspect DNS. VectorDns only uses it when nothing is proxying the connection, and falls
+     * to suspect DNS. CovectorDns only uses it when nothing is proxying the connection, and falls
      * back to the system resolver for the rest of the session the first time a lookup fails, so
      * the default costs nothing on a network where ordinary DNS already works.
      */
@@ -87,7 +95,7 @@ class SettingsRepository(context: Context) : StoreSettings, NetworkSettings {
     /**
      * Whether GitHub links leave the app.
      *
-     * Off by default: the built-in viewer keeps the user in Vector, which matters most in
+     * Off by default: the built-in viewer keeps the user in Covector, which matters most in
      * parasitic mode where "the app" is really the shell process and handing off to a browser is a
      * jarring context switch out of something that does not look like an app to the system.
      */
@@ -327,7 +335,7 @@ class SettingsRepository(context: Context) : StoreSettings, NetworkSettings {
     }
 
     /**
-     * Which launchers are known to be holding a pinned Vector shortcut.
+     * Which launchers are known to be holding a pinned Covector shortcut.
      *
      * The platform will not say. `ShortcutManager.getPinnedShortcuts` answers for *any* launcher at
      * once — the pin flag lives on the shortcut, not on the pair — and the per-launcher sets are
@@ -461,6 +469,24 @@ class SettingsRepository(context: Context) : StoreSettings, NetworkSettings {
      */
     private val _floatingNav = MutableStateFlow(prefs.getBoolean("floating_nav", false))
     val floatingNav: StateFlow<Boolean> = _floatingNav.asStateFlow()
+
+    private val _glassBottomNav = MutableStateFlow(prefs.getBoolean("glass_bottom_nav", true))
+    val glassBottomNav: StateFlow<Boolean> = _glassBottomNav.asStateFlow()
+
+    fun setGlassBottomNav(enabled: Boolean) {
+        prefs.edit().putBoolean("glass_bottom_nav", enabled).apply()
+        _glassBottomNav.value = enabled
+    }
+
+    /** "ball" (floating buttons), "docked" (full-width bar) or "floating" (inset pill). */
+    fun setNavStyle(style: String) {
+        prefs.edit()
+            .putBoolean("floating_nav", style == "ball")
+            .putBoolean("glass_bottom_nav", style != "docked")
+            .apply()
+        _floatingNav.value = style == "ball"
+        _glassBottomNav.value = style != "docked"
+    }
 
     fun setFloatingNav(enabled: Boolean) {
         prefs.edit().putBoolean("floating_nav", enabled).apply()

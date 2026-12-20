@@ -95,7 +95,7 @@ abstract class GitLatestTagValueSource : ValueSource<String, ValueSourceParamete
  * up by anyone who reads it off a device, and is gone once the run is. The commit that was pushed
  * is the one that identifies the build.
  *
- * So the workflow passes both in: `VECTOR_BUILD_REPOSITORY` and `VECTOR_BUILD_COMMIT`, each taken
+ * So the workflow passes both in: `COVECTOR_BUILD_REPOSITORY` and `COVECTOR_BUILD_COMMIT`, each taken
  * from `github.event.pull_request.head.*` when there is a pull request and from the ordinary
  * default when there is not — outside a pull request the two agree anyway. Absent either, this
  * falls back to what the environment says and to `HEAD`, which covers a workflow too old to set
@@ -211,11 +211,11 @@ val versionHashProvider =
         // the branch that was pushed; GitHub's defaults name the run that built it.
         parameters.buildRepository.set(
             providers
-                .environmentVariable("VECTOR_BUILD_REPOSITORY")
+                .environmentVariable("COVECTOR_BUILD_REPOSITORY")
                 .orElse(providers.environmentVariable("GITHUB_REPOSITORY"))
                 .orElse("")
         )
-        parameters.buildCommit.set(providers.environmentVariable("VECTOR_BUILD_COMMIT").orElse(""))
+        parameters.buildCommit.set(providers.environmentVariable("COVECTOR_BUILD_COMMIT").orElse(""))
     }
 val versionNameProvider = providers.of(GitLatestTagValueSource::class.java) {}
 

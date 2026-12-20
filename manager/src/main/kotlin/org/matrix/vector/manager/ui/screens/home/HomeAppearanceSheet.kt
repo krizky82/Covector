@@ -81,7 +81,7 @@ import org.matrix.vector.ui.R as UiR
 /**
  * How this screen looks, edited from this screen.
  *
- * Vector deliberately does not gather every switch into one Settings screen. A preference is easier
+ * Covector deliberately does not gather every switch into one Settings screen. A preference is easier
  * to find, and far easier to understand, next to the thing it changes — so what governs Home lives
  * behind Home's own button, backup lives on the module list it backs up, and so on. There is no
  * catch-all Settings screen at all: a screen that collects unrelated switches is where preferences
@@ -105,23 +105,22 @@ import org.matrix.vector.ui.R as UiR
 fun HomeAppearanceSheet(onDismiss: () -> Unit) {
     val settings = ServiceLocator.settings
     // Read out here rather than inside the sheet. A ModalBottomSheet is a subcomposition, so the
-    // locals VectorApp provides do reach into it, but the navigator is wanted for one callback and
+    // locals CovectorApp provides do reach into it, but the navigator is wanted for one callback and
     // nothing about it changes between here and there.
     val navigator = LocalNavigator.current
     val themeMode by settings.themeMode.collectAsStateWithLifecycle()
+    val themeVariant by settings.themeVariant.collectAsStateWithLifecycle()
     val dynamicColor by settings.dynamicColor.collectAsStateWithLifecycle()
     val amoled by settings.amoledBlack.collectAsStateWithLifecycle()
     val seed by settings.seedColor.collectAsStateWithLifecycle()
-    val ambience by settings.headerAmbience.collectAsStateWithLifecycle()
     val floating by settings.floatingNav.collectAsStateWithLifecycle()
-    val contributorOrder by settings.contributorOrder.collectAsStateWithLifecycle()
+    val glassBottom by settings.glassBottomNav.collectAsStateWithLifecycle()
     val resolvedDark =
         when (ThemeMode.from(themeMode)) {
             ThemeMode.System -> isSystemInDarkTheme()
             ThemeMode.Light -> false
             ThemeMode.Dark -> true
         }
-    val windowMonths by settings.activityWindowMonths.collectAsStateWithLifecycle()
     val openExternally by settings.openLinksExternally.collectAsStateWithLifecycle()
 
     // Every value stays enabled, deliberately. Dropping PartiallyExpanded removes the half-height
@@ -145,6 +144,16 @@ LocalizedOverlay {
                 selected = ThemeMode.from(themeMode),
                 onSelect = { settings.setThemeMode(it.key) },
             )
+            ChoiceRow {
+                listOf("material" to R.string.variant_material, "hyperos4" to R.string.variant_hyperos4)
+                    .forEach { (key, label) ->
+                      FilterChip(
+                          selected = themeVariant == key,
+                          onClick = { settings.setThemeVariant(key) },
+                          label = { Text(stringResource(label)) },
+                      )
+                    }
+            }
 
             HorizontalDivider(Modifier.padding(vertical = 8.dp))
 
@@ -166,61 +175,25 @@ LocalizedOverlay {
 
             HorizontalDivider(Modifier.padding(vertical = 8.dp))
 
-            SheetHeading(stringResource(R.string.settings_ambience), Icons.Rounded.Waves)
-            ChoiceRow {
-                AmbienceKind.entries.forEach { kind ->
-                    FilterChip(
-                        selected = AmbienceKind.from(ambience) == kind,
-                        onClick = { settings.setHeaderAmbience(kind.key) },
-                        label = { Text(stringResource(kind.labelRes())) },
-                    )
-                }
-            }
-
-            HorizontalDivider(Modifier.padding(vertical = 8.dp))
-
-            SheetHeading(stringResource(R.string.settings_activity), Icons.Rounded.History)
-            ChoiceRow {
-                // Zero is "as far back as there is", last because it is the widest.
-                listOf(1, 3, 6, 12, 0).forEach { months ->
-                    FilterChip(
-                        selected = windowMonths == months,
-                        onClick = { settings.setActivityWindowMonths(months) },
-                        label = {
-                            Text(
-                                if (months == 0) {
-                                    stringResource(R.string.settings_window_all)
-                                } else {
-                                    pluralStringResource(
-                                        R.plurals.settings_window_months,
-                                        months,
-                                        months,
-                                    )
-                                }
-                            )
-                        },
-                    )
-                }
-            }
-            ChoiceRow {
-                ContributorOrder.entries.forEach { option ->
-                    FilterChip(
-                        selected = ContributorOrder.from(contributorOrder) == option,
-                        onClick = { settings.setContributorOrder(option.key) },
-                        label = { Text(stringResource(option.labelRes)) },
-                    )
-                }
-            }
-            HorizontalDivider(Modifier.padding(vertical = 8.dp))
-
             SheetHeading(stringResource(R.string.settings_navigation), Icons.Rounded.Dashboard)
-            ToggleRow(
-                title = stringResource(R.string.settings_floating_nav),
-                icon = Icons.Rounded.BubbleChart,
-                subtitle = stringResource(R.string.settings_floating_nav_summary),
-                checked = floating,
-                onCheckedChange = settings::setFloatingNav,
-            )
+            val navStyle = if (floating) "ball" else if (glassBottom) "floating" else "docked"
+            SingleChoiceSegmentedButtonRow(
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 8.dp)
+            ) {
+                listOf(
+                        "ball" to R.string.nav_style_ball,
+                        "docked" to R.string.nav_style_docked,
+                        "floating" to R.string.nav_style_floating,
+                    )
+                    .forEachIndexed { index, (key, label) ->
+                        SegmentedButton(
+                            selected = navStyle == key,
+                            onClick = { settings.setNavStyle(key) },
+                            shape = SegmentedButtonDefaults.itemShape(index = index, count = 3),
+                            label = { Text(stringResource(label), maxLines = 1) },
+                        )
+                    }
+            }
             SheetAction(
                 title = stringResource(UiR.string.settings_rearrange_panels),
                 icon = Icons.Rounded.Reorder,
@@ -241,7 +214,7 @@ LocalizedOverlay {
             HorizontalDivider(Modifier.padding(vertical = 8.dp))
 
             // Here rather than under the Store's filters, where it used to sit. It was never a
-            // filter on that list: VectorDns applies it to the one OkHttp client, so it governs
+            // filter on that list: CovectorDns applies it to the one OkHttp client, so it governs
             // the activity feed and the framework update check as much as the module mirrors —
             // and a reader whose network breaks GitHub has no reason to look for it under Store.
             // The section itself is shared with LSPatch, which resolves the same way.
@@ -400,7 +373,6 @@ private fun ColorSection(
         }
     }
 
-    TonalPreview(dynamicColor = dynamicColor, seed = seed, dark = dark)
 }
 
 /** One choosable colour source: a filled circle that gains a ring when it is the live one. */
@@ -447,53 +419,6 @@ private fun SourceSwatch(
  * choice that will not have enough contrast at either end is visible here first.
  */
 @Composable
-private fun TonalPreview(dynamicColor: Boolean, seed: Int, dark: Boolean) {
-    val scheme = MaterialTheme.colorScheme
-    val swatches =
-        if (dynamicColor) {
-            // A dynamic scheme keeps its tones private, so the preview shows the roles that are
-            // reachable — which is what the user sees on screen anyway.
-            listOf(
-                scheme.primary,
-                scheme.onPrimaryContainer,
-                scheme.primaryContainer,
-                scheme.secondary,
-                scheme.secondaryContainer,
-                scheme.tertiary,
-                scheme.tertiaryContainer,
-                scheme.surfaceContainerHighest,
-                scheme.surfaceContainer,
-                scheme.surface,
-            )
-        } else {
-            remember(seed, dark) {
-                val ramp = SeedScheme.Ramp(with(SeedScheme) { Color(seed).toWheel().second }, 48f)
-                SeedScheme.PREVIEW_TONES.map { ramp[it] }
-            }
-        }
-
-    Row(
-        modifier = Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 10.dp),
-        horizontalArrangement = Arrangement.spacedBy(3.dp),
-    ) {
-        swatches.forEachIndexed { index, colour ->
-            Box(
-                modifier =
-                    Modifier.weight(1f)
-                        .height(28.dp)
-                        .clip(
-                            when (index) {
-                                0 -> RoundedCornerShape(topStart = 14.dp, bottomStart = 14.dp)
-                                swatches.lastIndex ->
-                                    RoundedCornerShape(topEnd = 14.dp, bottomEnd = 14.dp)
-                                else -> RectangleShape
-                            }
-                        )
-                        .background(colour)
-            )
-        }
-    }
-}
 
 private fun ThemeMode.icon() =
     when (this) {

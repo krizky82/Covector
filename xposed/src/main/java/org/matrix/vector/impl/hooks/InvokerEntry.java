@@ -21,7 +21,7 @@ import java.lang.reflect.Method;
  * <p>That is the only reason these four methods are not in BaseInvoker.kt: every line of decision
  * is still Kotlin's, behind the {@code ...With} methods. Turning the check off with
  * {@code -Xno-param-assertions} is not the alternative - it is a module-wide flag, and
- * VectorChain's own {@code proceed(Object[])} is declared @NonNull, where the NullPointerException
+ * CovectorChain's own {@code proceed(Object[])} is declared @NonNull, where the NullPointerException
  * is correct.
  */
 public interface InvokerEntry<T extends Invoker<T, U>, U extends Executable> extends Invoker<T, U> {

@@ -33,35 +33,49 @@ fn parse_u64(s: &str) -> Option<u64> {
 }
 
 /// True only if a VALID snapshot exists and lists no enabled module scoped to (`user`, `pkg`).
+/// Why a snapshot was not usable is logged, so a missing fast path is diagnosable on a device.
 pub fn says_unscoped(state_dir: &Path, pkg: &str, user: u32) -> bool {
-    let Some(text) = read_whole(&state_dir.join("scope")) else { return false };
+    match check(state_dir, pkg, user) {
+        Ok(unscoped) => unscoped,
+        Err(why) => {
+            crate::log::info(&format!("companion: scope snapshot not usable: {why}"));
+            false
+        }
+    }
+}
+
+fn check(state_dir: &Path, pkg: &str, user: u32) -> Result<bool, String> {
+    let text = read_whole(&state_dir.join("scope")).ok_or("cannot read")?;
     // Every line ends in '\n'; a torn file does not.
     if !text.ends_with('\n') {
-        return false;
+        return Err("torn file".into());
     }
     let mut lines = text[..text.len() - 1].split('\n');
     if lines.next() != Some("VXS1") {
-        return false;
+        return Err("bad magic".into());
     }
-    let Some(t0) = lines.next().and_then(|l| l.strip_prefix("t0 ")).and_then(parse_u64) else { return false };
+    let t0 = lines.next().and_then(|l| l.strip_prefix("t0 ")).and_then(parse_u64).ok_or("bad t0")?;
     let want = format!("{user} {pkg}");
     let mut listed = false;
     let mut saw_app = false;
     for line in lines {
         if let Some(rest) = line.strip_prefix("file ") {
             if saw_app {
-                return false; // files come first
+                return Err("file after app".into()); // files come first
             }
-            let Some((ino, path)) = rest.split_once(' ') else { return false };
-            let Some(ino) = parse_u64(ino) else { return false };
+            let (ino, path) = rest.split_once(' ').ok_or("bad file line")?;
+            let ino = parse_u64(ino).ok_or("bad inode")?;
             match (ino, fs::metadata(path)) {
-                (0, Ok(_)) => return false, // appeared since the snapshot
+                (0, Ok(_)) => return Err(format!("{path} appeared")),
                 (0, Err(_)) => {}
-                (_, Err(_)) => return false,
+                (_, Err(e)) => return Err(format!("{path}: {e}")),
                 (ino, Ok(m)) => {
                     let mtime_ms = m.mtime() * 1000 + m.mtime_nsec() / 1_000_000;
-                    if m.ino() != ino || mtime_ms + MARGIN_MS > t0 as i64 {
-                        return false;
+                    if m.ino() != ino {
+                        return Err(format!("{path} inode changed"));
+                    }
+                    if mtime_ms + MARGIN_MS > t0 as i64 {
+                        return Err(format!("{path} modified after the snapshot (mtime {mtime_ms} t0 {t0})"));
                     }
                 }
             }
@@ -69,10 +83,10 @@ pub fn says_unscoped(state_dir: &Path, pkg: &str, user: u32) -> bool {
             saw_app = true;
             listed |= app == want;
         } else {
-            return false;
+            return Err("unknown line".into());
         }
     }
-    !listed
+    Ok(!listed)
 }
 
 #[cfg(test)]

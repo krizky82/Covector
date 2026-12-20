@@ -10,7 +10,7 @@ import java.io.Closeable
  * filter in one streaming pass. A log of any size therefore opens at the same speed and the pane
  * never holds the file.
  *
- * Vector satisfies this over a seekable descriptor the daemon hands it, decoding the daemon's own
+ * Covector satisfies this over a seekable descriptor the daemon hands it, decoding the daemon's own
  * framing without ever allocating a `String` per line. LSPatch satisfies it over a rotated
  * `threadtime` part read whole into memory (or a one-shot logcat snapshot before the collector has
  * written a part), where the "window" is the whole part. Both are [Closeable] so the

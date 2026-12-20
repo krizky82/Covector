@@ -1,6 +1,7 @@
 //! Root companion of the Vector HyperOS runtime, loaded by the Zygisk Next provider in its companion
 //! process. See `docs/superpowers/notes/` for the design; behaviour is documented on each module.
 
+pub mod c_api;
 pub mod conn;
 pub mod env;
 pub mod ffi;

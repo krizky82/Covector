@@ -6,7 +6,7 @@ package org.matrix.vector.ui.navigation
  *
  * The ball parks against one side of the window, a fraction of the way down, and that position is
  * persisted so a rotation or a fold puts it back where it was left. A host that persists these
- * (Vector, through its settings repository; LSPatch, through its preferences) provides an
+ * (Covector, through its settings repository; LSPatch, through its preferences) provides an
  * implementation; one that does not lets the ephemeral default hold the position for the process.
  *
  * Deliberately plain getters and setters, not flows: the ball's position is read once when the arc

@@ -1,7 +1,7 @@
 package org.matrix.vector.impl.hookers
 
 import io.github.libxposed.api.XposedInterface
-import org.matrix.vector.impl.di.VectorBootstrap
+import org.matrix.vector.impl.di.CovectorBootstrap
 
 /**
  * Intercepts the early ApplicationThread attachment phase. Triggers the legacy compatibility layer
@@ -15,7 +15,7 @@ object AppAttachHooker : XposedInterface.Hooker {
         // Delegate legacy module loading via DI
         val activityThread = chain.thisObject
         if (activityThread != null) {
-            VectorBootstrap.withLegacy { delegate -> delegate.loadModules(activityThread) }
+            CovectorBootstrap.withLegacy { delegate -> delegate.loadModules(activityThread) }
         }
 
         return result

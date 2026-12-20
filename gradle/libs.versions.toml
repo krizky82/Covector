@@ -49,6 +49,9 @@ androidx-navigation3-ui = { group = "androidx.navigation3", name = "navigation3-
 androidx-lifecycle-viewmodel-navigation3 = { group = "androidx.lifecycle", name = "lifecycle-viewmodel-navigation3", version.ref = "lifecycle" }
 androidx-navigationevent-compose = { group = "androidx.navigationevent", name = "navigationevent-compose", version.ref = "navigationevent" }
 
+# Liquid-glass backdrop effects (Compose), used by the manager's floating tab.
+kyant-backdrop = { group = "io.github.kyant0", name = "backdrop", version = "2.0.2" }
+
 # GitHub avatars on Home. App icons do NOT go through Coil: they come straight
 # from PackageManager as Drawables via a small LRU cache (see AppIconCache).
 coil-compose = { group = "io.coil-kt.coil3", name = "coil-compose", version.ref = "coil" }

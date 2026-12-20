@@ -30,9 +30,9 @@ import androidx.lifecycle.lifecycleScope
 import kotlinx.coroutines.launch
 import org.matrix.vector.ipc.IManagerService
 import org.matrix.vector.manager.di.ServiceLocator
-import org.matrix.vector.manager.ui.VectorApp
+import org.matrix.vector.manager.ui.CovectorApp
 import org.matrix.vector.manager.ui.theme.LocalizedContent
-import org.matrix.vector.manager.ui.theme.VectorTheme
+import org.matrix.vector.manager.ui.theme.CovectorTheme
 import org.matrix.vector.ui.watchSecondaryButton
 
 /**
@@ -50,7 +50,7 @@ import org.matrix.vector.ui.watchSecondaryButton
  * `ParasiticManagerHooker` intercepts the manager activity starting and hands the *real* binder to
  * `Constants.setBinder`, overwriting whatever was bound a moment earlier. Even "no daemon at all"
  * came up reporting a healthy framework — the failure mode a test harness can least afford, since
- * it looks like a pass. Rendering VectorApp here means no manager activity is ever launched, so
+ * it looks like a pass. Rendering CovectorApp here means no manager activity is ever launched, so
  * nothing re-binds behind us.
  */
 class DemoActivity : ComponentActivity() {
@@ -94,7 +94,7 @@ class DemoActivity : ComponentActivity() {
             var scenario by remember { mutableStateOf<DemoScenario?>(null) }
 
             if (scenario == null) {
-                VectorTheme { ScenarioList { picked -> scenario = install(picked) } }
+                CovectorTheme { ScenarioList { picked -> scenario = install(picked) } }
             } else {
                 // Back returns to the picker rather than leaving, so trying six states in a row is
                 // not six trips through the launcher. The real binder goes back on the way out, so
@@ -105,7 +105,7 @@ class DemoActivity : ComponentActivity() {
                     ServiceLocator.bind(realService)
                     scenario = null
                 }
-                LocalizedContent { VectorTheme { VectorApp() } }
+                LocalizedContent { CovectorTheme { CovectorApp() } }
             }
         }
     }

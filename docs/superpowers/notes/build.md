@@ -27,7 +27,7 @@ Blocker: no Android SDK/NDK/CMake for an aarch64-linux host on this device (none
 Result: `libzygisk.so` (arm64, Release+-g, 20 MB unstripped) links; exports `zygisk_module_entry`, `zn_module`, `zn_companion_module`; NEEDED = liblog, libz, libm, libdl, libc only. Not run on a device. Daemon/manager (Kotlin/AGP) not built here yet.
 
 ## Full module zip in Termux (works): `./gradlew :zygisk:zipDebug`
-Result: `zygisk/release/Vector-vcanary-3120-1-Debug.zip` (35 MB: daemon.apk, manager.apk, libzygisk.so x4 ABIs, zn_modules.txt, ...). Built on-device; not installed or run.
+Result: `zygisk/release/Vector-vcanary-3120-1-Debug.zip` (35 MB: daemon.apk, manager.apk, libzygisk.so arm64 only, zn_modules.txt, ...). Built on-device; not installed or run. This build is arm64-only: the Rust companion and the HyperOS runtime have no 32-bit/x86 targets.
 SDK assembled by hand at `~/android-sdk-vector` (no sdkmanager, no licence prompts; packages downloaded from dl.google.com):
 - `platforms/android-37.2` from `platform-37.2_r02.zip` + a hand-written `package.xml` (the zip has none; AGP ignores a platform without it).
 - `build-tools/37.0.0` from `build-tools_r37_linux.zip`; replace the x86 binaries `aapt2 aapt zipalign aidl` with symlinks to the Termux packages (`pkg install aidl aapt aapt2 zipalign d8 apksigner`).
@@ -45,6 +45,7 @@ dependency: `libc`, pinned by the committed `Cargo.lock`). CMake runs `cargo bui
 runtime is arm64-only).
 
 - Needs `cargo`/`rustc` with the `aarch64-linux-android` std on PATH (Termux: `pkg install rust`).
-- Default is `cargo --offline`; the `libc` crate must be in `~/.cargo/registry` (run `cargo fetch`
-  once, or configure with `-DVECTOR_CARGO_OFFLINE=OFF`).
+- `--offline` is chosen automatically when `libc` is already in `$CARGO_HOME/registry` (or
+  `~/.cargo/registry`); otherwise CMake lets cargo fetch it. Override with
+  `-DVECTOR_CARGO_OFFLINE=ON|OFF`.
 - Unit and connection tests: `cd zygisk/src/main/rust && cargo test` (host = device, no emulator).

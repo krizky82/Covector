@@ -42,7 +42,7 @@ import org.matrix.vector.manager.ipc.DaemonClient
 import org.matrix.vector.manager.ipc.daemonPackageEventsFlow
 import org.matrix.vector.manager.ipc.packageEventsFlow
 import org.matrix.vector.ui.net.HttpClientFactory
-import org.matrix.vector.ui.net.VectorDns
+import org.matrix.vector.ui.net.CovectorDns
 
 /**
  * Hand-rolled service location, deliberately not a DI framework.
@@ -109,7 +109,7 @@ object ServiceLocator {
         get() = net.client
 
     /** The resolver inside [http], so the settings sheet can report what DoH is actually doing. */
-    val dns: VectorDns
+    val dns: CovectorDns
         get() = net.dns
 
     val settings: SettingsRepository by lazy { SettingsRepository(context) }

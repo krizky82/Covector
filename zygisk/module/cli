@@ -1,27 +1,23 @@
 #!/system/bin/sh
 
-tmpDaemonApk="/data/local/tmp/daemon.apk"
-
-# Safely check for debug APK and set classpath
-if [ -r "$tmpDaemonApk" ]; then
-	java_options="-Djava.class.path=$tmpDaemonApk"
-else
-	dex_path=""
-	for DEXDIR in /data/adb/modules $(magisk --path 2>/dev/null)/.magisk/modules; do
-		if [ -d "$DEXDIR/zygisk_vector" ]; then
-			dex_path="$DEXDIR/zygisk_vector"
-			break
-		fi
-	done
-
-	if [ -z "$dex_path" ]; then
-		echo "No vector module path found"
-		exit 1
+# Debug override lives beside the module, not in the world-writable /data/local/tmp.
+mod_dir=""
+for DEXDIR in /data/adb/modules $(magisk --path 2>/dev/null)/.magisk/modules; do
+	if [ -d "$DEXDIR/zygisk_covector" ]; then
+		mod_dir="$DEXDIR/zygisk_covector"
+		break
 	fi
+done
 
-	dex_path="$dex_path/daemon.apk"
-	java_options="-Djava.class.path=$dex_path"
+if [ -z "$mod_dir" ]; then
+	echo "No Covector module path found"
+	exit 1
 fi
 
-# Launch the cli
-exec /system/bin/app_process $java_options /system/bin --nice-name=VectorCli org.matrix.vector.daemon.Cli "$@"
+if [ -r "$mod_dir/.debug.apk" ]; then
+	java_options="-Djava.class.path=$mod_dir/.debug.apk"
+else
+	java_options="-Djava.class.path=$mod_dir/daemon.apk"
+fi
+
+exec /system/bin/app_process $java_options /system/bin --nice-name=CovectorCli org.matrix.vector.daemon.Cli "$@"

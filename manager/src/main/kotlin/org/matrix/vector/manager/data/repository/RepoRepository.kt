@@ -14,14 +14,14 @@ import org.matrix.vector.ui.store.StoreLog
 import org.matrix.vector.ui.store.StoreRepository
 
 /**
- * The Store's data for Vector: [StoreRepository], with the daemon as what knows the device.
+ * The Store's data for Covector: [StoreRepository], with the daemon as what knows the device.
  *
- * Only the two things that are Vector's own live here. Installed versions come from the daemon and
+ * Only the two things that are Covector's own live here. Installed versions come from the daemon and
  * are re-read whenever its binder arrives, and log lines go through [logI] and [logW], which is
  * what puts them in the Verbose tab and the exported zip.
  */
 class RepoRepository(client: OkHttpClient, daemon: DaemonClient, scope: CoroutineScope) :
-    StoreRepository(client, scope, VectorLog, { daemon.installedVersions() }) {
+    StoreRepository(client, scope, CovectorLog, { daemon.installedVersions() }) {
 
     init {
         scope.launch {
@@ -34,7 +34,7 @@ class RepoRepository(client: OkHttpClient, daemon: DaemonClient, scope: Coroutin
     }
 }
 
-private val VectorLog = StoreLog { priority, message, cause ->
+private val CovectorLog = StoreLog { priority, message, cause ->
     if (priority >= Log.WARN) logW(message, cause) else logI(message, cause)
 }
 

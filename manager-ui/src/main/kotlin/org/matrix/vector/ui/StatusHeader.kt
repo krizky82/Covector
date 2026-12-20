@@ -63,7 +63,7 @@ import org.matrix.vector.ui.ambience.AmbientSurface
 /**
  * The four looks the status header can wear, decoupled from any one app's domain.
  *
- * A host maps its own state onto these: Vector's framework Active/Degraded/Inactive/Checking,
+ * A host maps its own state onto these: Covector's framework Active/Degraded/Inactive/Checking,
  * LSPatch's Shizuku granted/ungranted. Each drives the container colour, the badge's shape and
  * motion, and its glyph — so state is carried by shape and motion as well as hue, since under
  * Material You the hue is the wallpaper's to choose and colour alone can never be the signal.

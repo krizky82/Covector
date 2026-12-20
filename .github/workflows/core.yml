@@ -27,8 +27,8 @@ jobs:
       # branch came from a fork, and the checked-out HEAD is an ephemeral merge commit that exists
       # nowhere and cannot be looked up by anyone who reads it off a device. Both head.* values are
       # null outside a pull request, where the defaults are already right.
-      VECTOR_BUILD_REPOSITORY: ${{ github.event.pull_request.head.repo.full_name || github.repository }}
-      VECTOR_BUILD_COMMIT: ${{ github.event.pull_request.head.sha || github.sha }}
+      COVECTOR_BUILD_REPOSITORY: ${{ github.event.pull_request.head.repo.full_name || github.repository }}
+      COVECTOR_BUILD_COMMIT: ${{ github.event.pull_request.head.sha || github.sha }}
       CCACHE_COMPILERCHECK: "%compiler% -dumpmachine; %compiler% -dumpversion"
       CCACHE_NOHASHDIR: "true"
       CCACHE_HARDLINK: "true"
@@ -132,24 +132,24 @@ jobs:
         if: success()
         id: prepareArtifact
         run: |
-          zygiskReleaseName=`ls zygisk/release/Vector-v*-Release.zip | awk -F '(/|.zip)' '{print $3}'` && echo "zygiskReleaseName=$zygiskReleaseName" >> $GITHUB_OUTPUT
-          zygiskDebugName=`ls zygisk/release/Vector-v*-Debug.zip | awk -F '(/|.zip)' '{print $3}'` && echo "zygiskDebugName=$zygiskDebugName" >> $GITHUB_OUTPUT
+          zygiskReleaseName=`ls zygisk/release/Covector-v*-Release.zip | awk -F '(/|.zip)' '{print $3}'` && echo "zygiskReleaseName=$zygiskReleaseName" >> $GITHUB_OUTPUT
+          zygiskDebugName=`ls zygisk/release/Covector-v*-Debug.zip | awk -F '(/|.zip)' '{print $3}'` && echo "zygiskDebugName=$zygiskDebugName" >> $GITHUB_OUTPUT
           versionCode=`echo "$zygiskDebugName" | awk -F '-' '{print $3}'` && echo "versionCode=$versionCode" >> $GITHUB_OUTPUT
           versionName=`echo "$zygiskDebugName" | awk -F '-' '{print $2}'` && echo "versionName=$versionName" >> $GITHUB_OUTPUT
-          unzip zygisk/release/Vector-v*-Release.zip -d Vector-Release
-          unzip zygisk/release/Vector-v*-Debug.zip -d Vector-Debug
+          unzip zygisk/release/Covector-v*-Release.zip -d Covector-Release
+          unzip zygisk/release/Covector-v*-Debug.zip -d Covector-Debug
 
       - name: Upload zygisk release
         uses: actions/upload-artifact@v7
         with:
           name: ${{ steps.prepareArtifact.outputs.zygiskReleaseName }}
-          path: "./Vector-Release/*"
+          path: "./Covector-Release/*"
 
       - name: Upload zygisk debug
         uses: actions/upload-artifact@v7
         with:
           name: ${{ steps.prepareArtifact.outputs.zygiskDebugName }}
-          path: "./Vector-Debug/*"
+          path: "./Covector-Debug/*"
 
       # One entry per module that minifies. `app` was the old manager and has not existed since
       # #796, so the manager's mapping — the one an obfuscated stack trace from a user actually
@@ -202,8 +202,8 @@ jobs:
             --latest \
             --title "Vector ${TAG}" \
             --notes "$notes" \
-            zygisk/release/Vector-v*-Release.zip \
-            zygisk/release/Vector-v*-Debug.zip
+            zygisk/release/Covector-v*-Release.zip \
+            zygisk/release/Covector-v*-Debug.zip
 
       # --- canary distribution ---------------------------------------------------------------
       #
@@ -258,8 +258,8 @@ jobs:
             --target "${{ github.sha }}" \
             --title "Vector ${VERSION_NAME} canary ${VERSION_CODE}" \
             --notes "$notes" \
-            zygisk/release/Vector-v*-Release.zip \
-            zygisk/release/Vector-v*-Debug.zip
+            zygisk/release/Covector-v*-Release.zip \
+            zygisk/release/Covector-v*-Debug.zip
 
       # Five is what a tester needs: enough to bisect a regression across a few days, few enough
       # that the releases page is still mostly releases. Sorted by version code, which is the commit

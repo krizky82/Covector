@@ -49,8 +49,10 @@ fn test_env(dir: &Path) -> Env {
     e.wait_exit = None;
     e.spawn_watcher = Some(Arc::new(|job: Job| job())); // watchers run inline unless a test says otherwise
     e.peer_cred_override = Some(Arc::new(|_| Some((APP_UID, APP_PID))));
+    e.daemon_peer_cred_override = Some(Arc::new(|_| Some((0, 1)))); // the fake daemon is "root"
     e.pid_uid_fn = None;
     e.kill_fn = None;
+    e.kill_verified_fn = None; // use the hook-based fallback so kill assertions still work
     e.label_lib_fd = Some(Arc::new(|_, _| {}));
     e.app_read_timeout_ms = 2000;
     e.daemon_timeout_ms = 2000;
@@ -123,17 +125,14 @@ impl FakeDaemon {
                     }
                     _ => {}
                 }
-                let mut pipes = Vec::new();
-                for c in &contents {
-                    let (r, w) = pipe();
-                    let mut wf = std::fs::File::from(w);
-                    wf.write_all(c.as_bytes()).unwrap();
-                    drop(wf);
-                    pipes.push(r);
+                let mut files = Vec::new();
+                for (i, c) in contents.iter().enumerate() {
+                    files.push(regular_file(c, i));
                 }
-                let raw: Vec<RawFd> = pipes.iter().map(|p| p.as_raw_fd()).collect();
+                let raw: Vec<RawFd> = files.iter().map(|f| f.as_raw_fd()).collect();
                 let reply = encode_reply(&mods).unwrap();
-                assert!(sys::send_all(fd, &reply, &raw, sys::mono_ms() + 3000));
+                // The companion may already have rejected this peer and closed; a failed send is fine then.
+                let _ = sys::send_all(fd, &reply, &raw, sys::mono_ms() + 3000);
             }));
             Some(OwnedFd::from(ours))
         })
@@ -146,10 +145,12 @@ impl FakeDaemon {
     }
 }
 
-fn pipe() -> (OwnedFd, OwnedFd) {
-    let mut p = [0; 2];
-    assert_eq!(unsafe { libc::pipe2(p.as_mut_ptr(), libc::O_CLOEXEC) }, 0);
-    unsafe { (OwnedFd::from_raw_fd(p[0]), OwnedFd::from_raw_fd(p[1])) }
+/// The real daemon sends regular files (memfd copies or installed APKs); the companion rejects any
+/// other fd type, so the fake daemon must do the same.
+fn regular_file(contents: &str, n: usize) -> OwnedFd {
+    let p = new_dir().join(format!("lib{n}"));
+    fs::write(&p, contents).unwrap();
+    OwnedFd::from(std::fs::OpenOptions::new().read(true).open(&p).unwrap())
 }
 
 fn read_all(fd: &OwnedFd) -> String {
@@ -174,7 +175,7 @@ fn run_app(env: &Env, req: &[u8], after: impl FnOnce(&mut UnixStream)) -> AppRes
     let (mut app, comp) = UnixStream::pair().unwrap();
     let env2 = env.clone();
     let t = thread::spawn(move || handle_connection(comp.as_raw_fd(), &env2));
-    app.write_all(req).unwrap();
+    let _ = app.write_all(req); // the companion may already have answered (over-cap) and closed
     let mut fds = Vec::new();
     let (io, f) = sys::recv_frame(app.as_raw_fd(), sys::mono_ms() + 3000, Some(&mut fds));
     let mut r = AppResult::default();
@@ -228,6 +229,30 @@ fn daemon_down_eof_and_fd_count_mismatch_give_an_empty_reply() {
     let r = run_app(&env, &app_request(), |_| {});
     d.join();
     expect_empty(&r);
+}
+
+#[test]
+fn a_non_root_daemon_peer_is_rejected_without_forwarding_the_request() {
+    let _g = serial();
+    let mut env = test_env(&new_dir());
+    env.daemon_peer_cred_override = Some(Arc::new(|_| Some((APP_UID, 1))));
+    let d = FakeDaemon::new(two_mods(), &["A", "B"]);
+    env.connect_daemon = d.hook();
+    let r = run_app(&env, &app_request(), |_| {});
+    d.join();
+    expect_empty(&r);
+    assert!(d.got_request.lock().unwrap().is_none(), "request must not reach an unauthenticated daemon");
+}
+
+#[test]
+fn daemon_fd_type_check_distinguishes_regular_files_from_pipes() {
+    let mut p = [0; 2];
+    assert_eq!(unsafe { libc::pipe2(p.as_mut_ptr(), libc::O_CLOEXEC) }, 0);
+    let read_end = unsafe { OwnedFd::from_raw_fd(p[0]) };
+    let _write_end = unsafe { OwnedFd::from_raw_fd(p[1]) };
+    let file = regular_file("x", 0);
+    assert!(!sys::is_regular_fd(read_end.as_raw_fd()));
+    assert!(sys::is_regular_fd(file.as_raw_fd()));
 }
 
 #[test]

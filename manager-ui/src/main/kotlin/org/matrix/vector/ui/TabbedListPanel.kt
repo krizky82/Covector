@@ -19,7 +19,7 @@ import kotlinx.coroutines.launch
  * The shared skeleton of a list screen that is split across tabs: a [PanelHeader], a row of tabs,
  * and a swipeable pager under it.
  *
- * Vector's Modules screen (a tab per Android user) and LSPatch's Manage screen (Patched apps, then
+ * Covector's Modules screen (a tab per Android user) and LSPatch's Manage screen (Patched apps, then
  * Modules) are the same shape — the same header, the same tab row that hides itself when there is
  * only one tab, the same pager — so they share this rather than each re-deriving it. What is left to
  * the caller is everything that differs: what the tabs are, what each page draws, and the app's own

@@ -32,7 +32,7 @@ sealed interface ManagerInstallStep {
 
     data object Installing : ManagerInstallStep
 
-    /** Installed. The launcher now has a real Vector icon, and this process is still the host. */
+    /** Installed. The launcher now has a real Covector icon, and this process is still the host. */
     data object Done : ManagerInstallStep
 
     /**
@@ -49,7 +49,7 @@ sealed interface ManagerInstallStep {
 }
 
 /**
- * Installs Vector's own manager as an ordinary app.
+ * Installs Covector's own manager as an ordinary app.
  *
  * The framework does not need this — the manager runs perfectly well injected into
  * `com.android.shell`, which is the default and what most people should stay on. It is offered
@@ -288,7 +288,7 @@ class ManagerInstaller(private val context: Context, private val daemon: DaemonC
                     PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL)
                         .apply {
                             // Pinned, and the platform fails an install whose staged APK disagrees
-                            // with it. A daemon serving something else cannot install it as Vector.
+                            // with it. A daemon serving something else cannot install it as Covector.
                             setAppPackageName(BuildConfig.MANAGER_PACKAGE_NAME)
                             if (size > 0) setSize(size)
                             // Updating an installed manager from the host is a replace, and

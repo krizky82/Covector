@@ -30,7 +30,7 @@ import org.matrix.vector.manager.R
 /**
  * The launcher entry for a manager that is not installed.
  *
- * Vector normally runs *parasitically*: the manager APK is injected into `com.android.shell`, so
+ * Covector normally runs *parasitically*: the manager APK is injected into `com.android.shell`, so
  * nothing about it is installed and the launcher has nothing to show. There is no icon to tap, and
  * short of dialling the secret code or going through the root manager's action button, no way to
  * open it at all — which is what #815 reported, and it is not a bug so much as a feature that was
@@ -92,7 +92,7 @@ object LaunchShortcut {
      * with an empty home screen — but [isPinned] keeps saying yes, because the platform records the
      * pin on the shortcut rather than on the pair and only lets the active launcher read the
      * per-launcher sets. So the row offering to create one showed a tick over a home screen with no
-     * Vector on it, and there was no way to ask for another: #883.
+     * Covector on it, and there was no way to ask for another: #883.
      *
      * The launchers that have pinned it are therefore remembered on this side, in
      * SettingsRepository. A device with nothing recorded is one that pinned the shortcut before this

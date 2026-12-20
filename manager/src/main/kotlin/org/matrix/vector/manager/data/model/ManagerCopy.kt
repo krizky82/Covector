@@ -30,13 +30,13 @@ enum class ManagerCopy {
     Present,
 
     /**
-     * Installed, and it is a different build of Vector: another version code, or the same code over
+     * Installed, and it is a different build of Covector: another version code, or the same code over
      * different bytes.
      */
     Diverged;
 
     /**
-     * Whether the launcher has a Vector icon to open, whichever build is behind it.
+     * Whether the launcher has a Covector icon to open, whichever build is behind it.
      *
      * A diverged copy is still a way back in — an older or a branch build of the same manager opens
      * and talks to the same daemon — so anything asking "can this device reach the manager" must

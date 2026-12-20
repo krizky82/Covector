@@ -17,7 +17,7 @@ import kotlin.math.sin
  *
  * Android's own generator is only reachable through `dynamicColorScheme`, which reads the
  * *wallpaper* and nothing else — there is no public API that takes a colour and hands back a
- * scheme. So a user who wants Vector in their own colour, or anyone below Android 12 where dynamic
+ * scheme. So a user who wants Covector in their own colour, or anyone below Android 12 where dynamic
  * colour does not exist at all, would otherwise be stuck with a single hand-written palette. This
  * file removes that limit without pulling in a dependency.
  *

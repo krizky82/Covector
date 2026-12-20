@@ -15,7 +15,7 @@ import androidx.compose.ui.unit.dp
 /**
  * A header pane with a living [AmbientSurface] behind its content.
  *
- * The shared way to give any screen's header the animated background Vector's status header has:
+ * The shared way to give any screen's header the animated background Covector's status header has:
  * the ambient canvas fills the pane and the [content] draws on top of it, so the open space around
  * the header's text responds to touch while the controls keep working. A host with no persistence
  * for the surface's scale/speed/variant simply lets [settings] fall back to the ephemeral default.
@@ -31,7 +31,7 @@ fun AmbientHeader(
     modifier: Modifier = Modifier,
     settings: AmbienceSettings = AmbienceSettings.Ephemeral,
     // Square at the top so it meets the screen edge, rounded at the bottom so it reads as one pane
-    // hanging from it — the shape Vector's status header uses.
+    // hanging from it — the shape Covector's status header uses.
     shape: Shape = RoundedCornerShape(bottomStart = 28.dp, bottomEnd = 28.dp),
     containerColor: Color = Color.Unspecified,
     content: @Composable BoxScope.() -> Unit,

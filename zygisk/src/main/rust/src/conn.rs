@@ -130,6 +130,16 @@ fn query_daemon(env: &Env, req: &[u8]) -> Option<(Vec<ModuleEntry>, Vec<OwnedFd>
         warn("daemon unreachable");
         return None;
     };
+    // The daemon socket is root-owned: never trust a reply from a different peer, even if an
+    // attacker managed to create a socket at the path.
+    let cred = match &env.daemon_peer_cred_override {
+        Some(f) => f(d.as_raw_fd()),
+        None => sys::peer_cred(d.as_raw_fd()),
+    };
+    if !matches!(cred, Some((0, _))) {
+        warn("daemon peer is not root, ignoring reply");
+        return None;
+    }
     if !sys::send_all(d.as_raw_fd(), req, &[], deadline) {
         return None;
     }
@@ -141,6 +151,10 @@ fn query_daemon(env: &Env, req: &[u8]) -> Option<(Vec<ModuleEntry>, Vec<OwnedFd>
     let mods = protocol::decode_reply(&frame)?;
     if fds.len() != mods.len() {
         warn(&format!("daemon fd count {} != modules {}", fds.len(), mods.len()));
+        return None;
+    }
+    if fds.iter().any(|f| !sys::is_regular_fd(f.as_raw_fd())) {
+        warn("daemon sent a non-regular library fd, ignoring reply");
         return None;
     }
     Some((mods, fds))
@@ -159,17 +173,43 @@ fn wait_for_ack(app: RawFd, env: &Env) -> bool {
 /// only while its connection is open and /proc/<pid> still is the peer (same uid), so a recycled pid
 /// or an unrelated process is never killed.
 fn recover_hung_app(app: RawFd, env: &Env, pkg: &str, uid: u32, pid: i32, pending: &[String], recovered: &AtomicBool) {
-    let (Some(pid_uid), Some(kill)) = (&env.pid_uid_fn, &env.kill_fn) else { return };
     if pid <= 1 || !sys::peer_open(app) {
         return;
     }
+    let Some(hung) = pending.first() else { return };
+
+    // Prefer a pidfd pinned and uid-verified in one shot: a recycled pid can never be signalled.
+    // A pre-5.3 kernel has no pidfd: fall through to the hook-based, re-checked kill below.
+    if let Some(kill_verified) = &env.kill_verified_fn {
+        match kill_verified(pid, uid) {
+            Some(true) => {
+                // Set only after the kill succeeded: toggling a shared flag the watcher reads can
+                // swallow a genuine strike in the window before the kill is attempted.
+                recovered.store(true, Ordering::SeqCst);
+                state::mark_disabled(&env.state_dir, pkg, hung);
+                for id in pending {
+                    state::clear_sentinel(&env.state_dir, pkg, id, pid);
+                }
+                warn(&format!("{pkg} (pid {pid}) hung in init of module {hung} ({} later module(s) not started), killing", pending.len() - 1));
+                return;
+            }
+            Some(false) => {
+                warn(&format!("{pkg} (pid {pid}) hung in module init but could not be verified; not killed"));
+                return;
+            }
+            None => {} // pidfd unavailable or signal failed: fall through to kill_fn
+        }
+    }
+
+    // Hook-based fallback (tests, or kernels without pidfd): re-verify immediately before the
+    // irreversible kill to keep the pid-reuse window as small as possible.
+    let (Some(pid_uid), Some(kill)) = (&env.pid_uid_fn, &env.kill_fn) else { return };
     let proc_uid = pid_uid(pid);
-    if proc_uid < 0 || proc_uid != i64::from(uid) {
+    if proc_uid < 0 || proc_uid != i64::from(uid) || !sys::peer_open(app) {
         warn(&format!("{pkg} (pid {pid}) hung in module init but could not be verified; not killed"));
         return;
     }
     recovered.store(true, Ordering::SeqCst); // before the kill: the watcher must not count it
-    let Some(hung) = pending.first() else { return };
     state::mark_disabled(&env.state_dir, pkg, hung);
     for id in pending {
         state::clear_sentinel(&env.state_dir, pkg, id, pid);
@@ -201,6 +241,16 @@ fn wait_for_done(app: RawFd, env: &Env, pkg: &str, uid: u32, pid: i32, ids: &[St
 
 static WATCHERS: AtomicI32 = AtomicI32::new(0);
 
+/// Releases a watcher slot on every exit path: normal completion, panic inside a test hook, or a
+/// job that was queued but never run (the hook drops the job, which drops this guard).
+struct WatcherGuard;
+
+impl Drop for WatcherGuard {
+    fn drop(&mut self) {
+        WATCHERS.fetch_sub(1, Ordering::SeqCst);
+    }
+}
+
 /// Early-death watcher body (normally a detached thread). Polls (or pidfd-waits for) the app pid for
 /// up to `watch_window_ms` after the reply was sent. Death inside the window adds a strike only if
 /// some module of that connection is still unfinished; otherwise nobody can be blamed and strikes
@@ -219,7 +269,8 @@ pub fn watch_process(env: &Env, pid: i32, pkg: &str, ids: &[String], reply_sent_
         let elapsed = env.mono() - reply_sent_mono_ms;
         if !(env.pid_alive)(pid) {
             if recovered.is_some_and(|r| r.load(Ordering::SeqCst)) {
-                return; // our own hung-init SIGKILL: not a strike
+                state::clear_strikes(&env.state_dir, pkg); // our own kill: not a strike, reset old ones
+                return;
             }
             if elapsed < i64::from(env.watch_window_ms) {
                 state::add_strike(&env.state_dir, pkg, pid, ids);
@@ -252,18 +303,17 @@ fn start_watcher(env: &Env, pid: i32, pkg: &str, ids: Vec<String>, sent_mono_ms:
         }
     }
     let (e, pkg) = (env.clone(), pkg.to_string());
+    let guard = WatcherGuard; // owns the slot just acquired
     let job: Job = Box::new(move || {
+        let _guard = guard; // released when the job finishes, panics, or is dropped unrun
         let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
             watch_process(&e, pid, &pkg, &ids, sent_mono_ms, Some(&recovered));
         }));
-        WATCHERS.fetch_sub(1, Ordering::SeqCst);
     });
     match &env.spawn_watcher {
         Some(f) => f(job),
         None => {
-            if !spawn_detached(job) {
-                WATCHERS.fetch_sub(1, Ordering::SeqCst); // job never started
-            }
+            let _ = spawn_detached(job); // a failed spawn drops the job and its guard
         }
     }
 }
@@ -356,9 +406,9 @@ pub fn serve_connection(app: RawFd, env: &Env, uid: u32, pid: i32) {
     let reply = protocol::encode_reply(&kept);
     let raw: Vec<RawFd> = kept_fds.iter().map(|f| f.as_raw_fd()).collect();
     let sent = reply.as_ref().is_some_and(|r| sys::send_all(app, r, &raw, sys::mono_ms() + env.app_send_timeout_ms as i64));
-    let send_errno = std::io::Error::last_os_error().raw_os_error().unwrap_or(0);
+    let send_errno = if sent { 0 } else { std::io::Error::last_os_error().raw_os_error().unwrap_or(0) };
     drop(kept_fds); // the app has its own copies now
-    info(&format!("companion: reply to {pkg} sent={} kept={} errno={}", u8::from(sent), kept.len(), if sent { 0 } else { send_errno }));
+    info(&format!("companion: reply to {pkg} sent={} kept={} errno={}", u8::from(sent), kept.len(), send_errno));
     if !sent {
         for id in &kept_ids {
             state::clear_sentinel(&env.state_dir, pkg, id, pid);

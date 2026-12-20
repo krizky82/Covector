@@ -1,8 +1,37 @@
 # Host-only test build (no Android deps). Prefer `bash run.sh`; this is the CMake equivalent.
 cmake_minimum_required(VERSION 3.10)
-project(vector_zygisk_host_tests CXX)
+project(vector_zygisk_host_tests CXX C)
 set(CMAKE_CXX_STANDARD 23)
 enable_testing()
+
+# protocol.cpp is a wrapper over the Rust codec: build the staticlib and a tiny logcat stub once.
+find_program(CARGO cargo REQUIRED)
+set(RUST_DIR ${CMAKE_CURRENT_SOURCE_DIR}/../main/rust)
+set(RUST_OUT ${CMAKE_CURRENT_BINARY_DIR}/rust)
+set(NDK_CLANG "$ENV{ANDROID_NDK_HOME}/toolchains/llvm/prebuilt/linux-arm64/bin/clang")
+if(NOT EXISTS "${NDK_CLANG}")
+  set(NDK_CLANG "$ENV{HOME}/android-ndk-dl-extract/android-ndk-r31-beta1/toolchains/llvm/prebuilt/linux-arm64/bin/clang")
+endif()
+set(CARGO_FLAGS build --release --target-dir ${RUST_OUT})
+if(EXISTS "$ENV{HOME}/.cargo/registry/src")
+  list(APPEND CARGO_FLAGS --offline)
+endif()
+execute_process(
+  COMMAND ${CMAKE_COMMAND} -E env
+          CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER=${RUST_DIR}/aarch64-clang
+          CARGO_LINKER_CLANG=${NDK_CLANG}
+          ${CARGO} ${CARGO_FLAGS}
+  WORKING_DIRECTORY ${RUST_DIR}
+  RESULT_VARIABLE CARGO_RESULT)
+if(NOT CARGO_RESULT EQUAL 0)
+  message(FATAL_ERROR "Rust codec build failed: ${CARGO_RESULT}")
+endif()
+set(RUST_LIB ${RUST_OUT}/release/libvector_hyos_companion.a)
+if(NOT EXISTS "${RUST_LIB}")
+  message(FATAL_ERROR "Rust codec staticlib missing: ${RUST_LIB}")
+endif()
+add_library(vector_logstub OBJECT ${CMAKE_CURRENT_SOURCE_DIR}/logstub.c)
+
 file(GLOB TESTS CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/*_test.cpp)
 foreach(t ${TESTS})
   get_filename_component(n ${t} NAME_WE)
@@ -18,6 +47,9 @@ foreach(t ${TESTS})
   add_executable(${n} ${t} ${extra})
   if(extra)
     target_compile_definitions(${n} PRIVATE VECTOR_HOST_TEST=1)
+  endif()
+  if(EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/${n}.rust)
+    target_link_libraries(${n} PRIVATE vector_logstub ${RUST_LIB} pthread dl m)
   endif()
   target_include_directories(${n} PRIVATE ${CMAKE_CURRENT_SOURCE_DIR} ${CMAKE_CURRENT_SOURCE_DIR}/..)
   add_test(NAME ${n} COMMAND ${n})

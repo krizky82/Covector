@@ -725,7 +725,7 @@ private fun ModulesHeader(
  * it is off, the error colour when the framework is too old for it.
  *
  * The icon is left exactly as the module ships it. Wrapping it in a coloured well would make every
- * module look like it belonged to Vector rather than to its author.
+ * module look like it belonged to Covector rather than to its author.
  *
  * Two columns for the three questions the row answers: what it is (icon, and the API it needs),
  * and what it does (name and description). How it is configured — the version and the reach — is

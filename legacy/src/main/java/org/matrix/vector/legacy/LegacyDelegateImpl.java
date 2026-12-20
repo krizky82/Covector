@@ -3,12 +3,12 @@ package org.matrix.vector.legacy;
 import android.content.res.XResources;
 
 import org.matrix.vector.util.Utils;
-import org.matrix.vector.impl.core.VectorServiceClient;
+import org.matrix.vector.impl.core.CovectorServiceClient;
 import org.matrix.vector.impl.di.LegacyFrameworkDelegate;
 import org.matrix.vector.impl.di.LegacyPackageInfo;
 import org.matrix.vector.impl.di.OriginalInvoker;
-import org.matrix.vector.impl.hooks.VectorLegacyCallback;
-import org.matrix.vector.impl.utils.VectorMetaDataReader;
+import org.matrix.vector.impl.hooks.CovectorLegacyCallback;
+import org.matrix.vector.impl.utils.CovectorMetaDataReader;
 
 import java.io.File;
 import java.io.IOException;
@@ -64,7 +64,7 @@ public class LegacyDelegateImpl implements LegacyFrameworkDelegate {
 
     @Override
     public Object processLegacyHook(Executable executable, Object thisObject, Object[] args, Object[] legacyHooks, OriginalInvoker invokeOriginal) {
-        VectorLegacyCallback<Executable> callback = new VectorLegacyCallback<>(executable, thisObject, args);
+        CovectorLegacyCallback<Executable> callback = new CovectorLegacyCallback<>(executable, thisObject, args);
         XposedBridge.LegacyApiSupport<Executable> legacy = new XposedBridge.LegacyApiSupport<>(callback, legacyHooks);
 
         legacy.handleBefore();
@@ -114,12 +114,12 @@ public class LegacyDelegateImpl implements LegacyFrameworkDelegate {
         int xposedminversion = -1;
         boolean xposedsharedprefs = false;
         try {
-            Map<String, Object> metaData = VectorMetaDataReader.getMetaData(new File(lpparam.appInfo.sourceDir));
+            Map<String, Object> metaData = CovectorMetaDataReader.getMetaData(new File(lpparam.appInfo.sourceDir));
             Object minVersionRaw = metaData.get("xposedminversion");
             if (minVersionRaw instanceof Integer) {
                 xposedminversion = (Integer) minVersionRaw;
             } else if (minVersionRaw instanceof String) {
-                xposedminversion = VectorMetaDataReader.extractIntPart((String) minVersionRaw);
+                xposedminversion = CovectorMetaDataReader.extractIntPart((String) minVersionRaw);
             }
             xposedsharedprefs = metaData.containsKey("xposedsharedprefs");
         } catch (NumberFormatException | IOException ignored) {
@@ -137,7 +137,7 @@ public class LegacyDelegateImpl implements LegacyFrameworkDelegate {
             XposedHelpers.findAndHookMethod("android.app.ContextImpl", lpparam.classLoader, "getPreferencesDir", new XC_MethodReplacement() {
                 @Override
                 protected Object replaceHookedMethod(MethodHookParam param) {
-                    return new File(VectorServiceClient.INSTANCE.getPrefsPath(lpparam.packageName));
+                    return new File(CovectorServiceClient.INSTANCE.getPrefsPath(lpparam.packageName));
                 }
             });
         }

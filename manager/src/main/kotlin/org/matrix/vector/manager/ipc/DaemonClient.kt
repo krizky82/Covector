@@ -300,6 +300,12 @@ class DaemonClient(private val serviceState: StateFlow<IManagerService?>) {
 
     suspend fun getDex2OatWrapperState(): Result<Int> = runIpc { it.dex2OatWrapperState }
 
+    suspend fun getHyperOSRuntimeState(): Result<Int> = runIpc { it.hyperOSRuntimeState }
+
+    suspend fun getHyperOSScopedAppCount(): Result<Int> = runIpc { it.hyperOSScopedAppCount }
+
+    suspend fun getHyperOSHookPackages(): Result<Array<String>> = runIpc { it.hyperOSHookPackages }
+
     suspend fun optimizePackage(packageName: String): Result<Boolean> = runIpc {
         it.optimizePackage(packageName)
     }

@@ -44,6 +44,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
@@ -137,6 +139,11 @@ private const val FAN_DEAD_ZONE = 0.45f
  * the only one a screen reader can use. A drag-only selector is unreachable by touch exploration,
  * so the latched path is not polish — it is the accessible path, and every fanned panel is its own
  * focusable, clickable node with its own description rather than a hit test over one canvas.
+ *
+ * [glass], when non-null, supplies a backdrop-drawing modifier for a given shape (liquid glass); this
+ * module is shared with LSPatch's manager so it cannot depend on a backdrop library itself. Null
+ * keeps the plain Material look. The modifier is applied before the transparent surface, so it
+ * paints the glass and the surface only adds the rim and content.
  */
 @Composable
 fun FloatingPanelNav(
@@ -145,6 +152,7 @@ fun FloatingPanelNav(
     onSelect: (NavKey) -> Unit,
     modifier: Modifier = Modifier,
     settings: FloatingNavSettings = FloatingNavSettings.Ephemeral,
+    glass: ((Shape) -> Modifier)? = null,
 ) {
     val haptics = LocalHapticFeedback.current
     val density = LocalDensity.current
@@ -369,6 +377,7 @@ fun FloatingPanelNav(
                     // them all would be a list to read on a gesture that is already decided.
                     // Latched, nothing is under a finger, so every panel has to say what it is.
                     labelled = latched || index == highlighted,
+                    glass = glass,
                     onClick = {
                         latched = false
                         haptics.performHapticFeedback(HapticFeedbackType.Confirm)
@@ -400,9 +409,13 @@ fun FloatingPanelNav(
             )
         Surface(
             shape = CircleShape,
-            color = if (open) colors.primary else colors.primaryContainer,
+            color =
+                if (glass != null) Color.Transparent
+                else if (open) colors.primary
+                else colors.primaryContainer,
             contentColor = if (open) colors.onPrimary else colors.onPrimaryContainer,
-            shadowElevation = 6.dp,
+            shadowElevation = if (glass != null) 0.dp else 6.dp,
+            border = if (glass != null) BorderStroke(1.dp, Color.White.copy(alpha = 0.4f)) else null,
             modifier =
                 Modifier.absoluteOffset {
                         IntOffset(
@@ -422,7 +435,8 @@ fun FloatingPanelNav(
                             true
                         }
                     }
-                    .then(gesture),
+                    .then(gesture)
+                    .then(glass?.invoke(CircleShape) ?: Modifier),
         ) {
             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                 // The surface above carries the description; announcing the glyph as well would
@@ -448,6 +462,7 @@ private fun FanItem(
     labelled: Boolean,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
+    glass: ((Shape) -> Modifier)? = null,
 ) {
     val colors = MaterialTheme.colorScheme
     val label = stringResource(destination.labelRes)
@@ -460,14 +475,22 @@ private fun FanItem(
         Surface(
             onClick = onClick,
             shape = CircleShape,
-            color = if (highlighted) colors.primary else colors.surfaceContainerHigh,
+            color =
+                if (glass != null) {
+                    if (highlighted) colors.primary.copy(alpha = 0.55f) else Color.Transparent
+                } else if (highlighted) colors.primary
+                else colors.surfaceContainerHigh,
             contentColor = if (highlighted) colors.onPrimary else colors.onSurfaceVariant,
-            shadowElevation = if (highlighted) 8.dp else 3.dp,
-            border = if (selected) BorderStroke(2.dp, colors.primary) else null,
+            shadowElevation = if (glass != null) 0.dp else if (highlighted) 8.dp else 3.dp,
+            border =
+                if (selected) BorderStroke(2.dp, colors.primary)
+                else if (glass != null) BorderStroke(1.dp, Color.White.copy(alpha = 0.4f))
+                else null,
             modifier =
-                Modifier.size(FAN_ITEM_SIZE).scale(lift).semantics {
-                    contentDescription = label
-                },
+                Modifier.size(FAN_ITEM_SIZE)
+                    .scale(lift)
+                    .then(glass?.invoke(CircleShape) ?: Modifier)
+                    .semantics { contentDescription = label },
         ) {
             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                 Icon(

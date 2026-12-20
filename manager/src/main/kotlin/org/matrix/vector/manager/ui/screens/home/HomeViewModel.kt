@@ -44,6 +44,8 @@ data class FrameworkStatus(
     val apiVersion: Int? = null,
     val issues: List<HealthIssue> = emptyList(),
     val dex2oatWrapperState: Int = IManagerService.DEX2OAT_OK,
+    val hyosState: Int = IManagerService.HYOS_UNAVAILABLE,
+    val hyosScopedApps: Int = -1,
     val sepolicyLoaded: Boolean = false,
     val systemServerInjected: Boolean = false,
     /**
@@ -52,7 +54,7 @@ data class FrameworkStatus(
      * The version code is a commit count, so it cannot tell a branch build from the official build
      * of the same depth — and the framework and the manager are flashed separately, so they are
      * not always the same build. Naming both is the difference between a bug report that can be
-     * placed and one that cannot. The commit leads: a CI build reads `93d66473-JingMatrix-Vector`,
+     * placed and one that cannot. The commit leads: a CI build reads `93d66473-JingMatrix-Covector`,
      * a clean local one the bare hash, and a local build from a modified tree marks the machine
      * that made it with a `+`. Taken apart by `buildStamp`; nothing compares it as a string.
      */
@@ -174,7 +176,6 @@ class HomeViewModel(
 
     val openLinksExternally: StateFlow<Boolean> = ServiceLocator.settings.openLinksExternally
 
-    val headerAmbience: StateFlow<String> = ServiceLocator.settings.headerAmbience
 
     private val _status = MutableStateFlow(FrameworkStatus())
     val status: StateFlow<FrameworkStatus> = _status.asStateFlow()
@@ -233,7 +234,7 @@ class HomeViewModel(
     /**
      * Whether the status badge should still be pointing out that it opens something.
      *
-     * The settings for how to open Vector are on that page and the badge is the only way to it, so a
+     * The settings for how to open Covector are on that page and the badge is the only way to it, so a
      * reader who has never tapped it has no reason to think a tick is a button — #856. The header
      * makes the case by having the tick turn into a gear for a moment now and then, and this is what
      * calls it off once it has been made.
@@ -304,7 +305,7 @@ class HomeViewModel(
     }
 
     /**
-     * Asks the launcher to pin a Vector icon.
+     * Asks the launcher to pin a Covector icon.
      *
      * Returns whether the request was accepted, not whether an icon appeared: the launcher puts its
      * own confirmation in front of the user, and may never come back. When it does,
@@ -419,6 +420,13 @@ class HomeViewModel(
         val systemServer = systemServerResult.getOrDefault(false)
         val dex2oat = daemon.getDex2OatWrapperState().getOrDefault(IManagerService.DEX2OAT_OK)
         val inliningDisabled = daemon.isDex2OatInliningDisabled().getOrDefault(true)
+        val hyosState = daemon.getHyperOSRuntimeState().getOrDefault(IManagerService.HYOS_UNAVAILABLE)
+        val hyosScopedApps =
+            if (hyosState == IManagerService.HYOS_READY) {
+              daemon.getHyperOSScopedAppCount().getOrDefault(-1)
+            } else {
+              -1
+            }
 
         val issues = buildList {
             if (!sepolicy) add(HealthIssue.SepolicyNotLoaded)
@@ -441,13 +449,12 @@ class HomeViewModel(
                 apiVersion = api,
                 issues = issues,
                 dex2oatWrapperState = dex2oat,
+                hyosState = hyosState,
+                hyosScopedApps = hyosScopedApps,
                 sepolicyLoaded = sepolicy,
                 systemServerInjected = systemServer,
             )
 
-        if (versionCode > 0) {
-            viewModelScope.launch { ServiceLocator.frameworkUpdates.refresh(versionCode, commit) }
-        }
     }
 
     // --- filtering the rail by author ---------------------------------------------------------

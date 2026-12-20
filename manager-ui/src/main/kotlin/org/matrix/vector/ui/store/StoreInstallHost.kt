@@ -5,7 +5,7 @@ import kotlinx.coroutines.flow.StateFlow
 /**
  * The store-driven install capability, injected into the shared Details screen.
  *
- * Vector wraps its module installer, its post-install bookkeeping and its device APK inspection here.
+ * Covector wraps its module installer, its post-install bookkeeping and its device APK inspection here.
  * An app that cannot install modules from the store (LSPatch) passes null, and the shared screen
  * collapses to open-in-browser links: no install bar, no asset picker, no confirm dialog, and the
  * Information tab falls back to the catalogue's declared scope.

@@ -53,6 +53,9 @@ object ModuleDetection {
     private const val TAG = "ModuleDetection"
 
     private const val MODERN_ENTRY = "META-INF/xposed/java_init.list"
+    /** A HyperOS module can declare only native entrypoints, with no Java class and no DEX. */
+    private const val NATIVE_ENTRY = "META-INF/xposed/native_init.list"
+    private const val LEGACY_NATIVE_ENTRY = "assets/native_init"
     private const val SCOPE_ENTRY = "META-INF/xposed/scope.list"
     private const val MODULE_PROP = "META-INF/xposed/module.prop"
     private const val LEGACY_MIN_VERSION = "xposedminversion"
@@ -73,11 +76,15 @@ object ModuleDetection {
             info.sourceDir?.let { add(it) }
         }
 
+        var sawNativeInit = false
         for (apk in apks) {
             val modern =
                 runCatching {
                         ZipFile(apk).use { zip ->
-                            if (zip.getEntry(MODERN_ENTRY) == null) return@use null
+                            val hasJava = zip.getEntry(MODERN_ENTRY) != null
+                            val hasNative = zip.getEntry(NATIVE_ENTRY) != null
+                            sawNativeInit = sawNativeInit || hasNative || zip.getEntry(LEGACY_NATIVE_ENTRY) != null
+                            if (!hasJava && !hasNative) return@use null
 
                             var minApi = 0
                             var targetApi = 0
@@ -155,11 +162,13 @@ object ModuleDetection {
             if (modern != null) return modern
         }
 
-        if (!legacy) return ModuleManifest(isModule = false)
+        // A native-only module need not carry the legacy xposedminversion meta-data.
+        if (!legacy && !sawNativeInit) return ModuleManifest(isModule = false)
 
         return ModuleManifest(
             isModule = true,
-            isLegacy = true,
+            // A native-only module without the legacy meta-data is not a legacy module.
+            isLegacy = legacy,
             minApiVersion = legacyMinApiVersion(info),
             scope = legacyScope(info, packageManager),
             staticScope = false,

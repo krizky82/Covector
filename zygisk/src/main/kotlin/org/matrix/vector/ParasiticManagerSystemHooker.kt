@@ -7,13 +7,13 @@ import android.os.Build
 import java.lang.reflect.Field
 import org.matrix.vector.util.Utils
 import org.matrix.vector.impl.hookers.HandleSystemServerProcessHooker
-import org.matrix.vector.impl.hooks.VectorHookBuilder
+import org.matrix.vector.impl.hooks.CovectorHookBuilder
 import org.matrix.vector.service.BridgeService
 
 /**
  * Handles System-Server side logic for the Parasitic Manager.
  *
- * When a user tries to open the Vector Manager, the system normally wouldn't know how to handle it
+ * When a user tries to open the Covector Manager, the system normally wouldn't know how to handle it
  * because it isn't "installed." This class intercepts the activity resolution and tells the system
  * to launch it in a special process.
  */
@@ -70,13 +70,13 @@ class ParasiticManagerSystemHooker : HandleSystemServerProcessHooker.Callback {
                     supervisorClass.declaredMethods.first { it.name == "resolveActivity" }
 
                 // Hook the resolution method to inject our redirection logic
-                VectorHookBuilder(resolveMethod).intercept { chain ->
+                CovectorHookBuilder(resolveMethod).intercept { chain ->
                     // Execute the original resolution first
                     val result = chain.proceed()
 
                     val intent = chain.args[0] as? Intent ?: return@intercept result
 
-                    // Check if this intent is meant for the Vector Manager
+                    // Check if this intent is meant for the Covector Manager
                     if (!intent.hasCategory(BuildConfig.ManagerPackageName + ".LAUNCH_MANAGER"))
                         return@intercept result
 
@@ -146,12 +146,12 @@ class ParasiticManagerSystemHooker : HandleSystemServerProcessHooker.Callback {
                     val infoField: Field =
                         activityRecordClass.getDeclaredField("info").apply { isAccessible = true }
 
-                    VectorHookBuilder(createMethod).intercept { chain ->
+                    CovectorHookBuilder(createMethod).intercept { chain ->
                         val activityRecord = chain.args[0]
                         val info = infoField.get(activityRecord) as ActivityInfo
 
                         if (info.processName == BuildConfig.ManagerPackageName) {
-                            Utils.logD("Suppressing Android 12+ Splash Screen for Vector Manager.")
+                            Utils.logD("Suppressing Android 12+ Splash Screen for Covector Manager.")
                             return@intercept null
                         }
                         chain.proceed()
@@ -178,12 +178,12 @@ class ParasiticManagerSystemHooker : HandleSystemServerProcessHooker.Callback {
                     val infoField: Field =
                         recordClass.getDeclaredField("info").apply { isAccessible = true }
 
-                    VectorHookBuilder(showMethod).intercept { chain ->
+                    CovectorHookBuilder(showMethod).intercept { chain ->
                         val activityRecord = chain.thisObject
                         val info = infoField.get(activityRecord) as ActivityInfo
 
                         if (info.processName == BuildConfig.ManagerPackageName) {
-                            Utils.logD("Suppressing Legacy Starting Window for Vector Manager.")
+                            Utils.logD("Suppressing Legacy Starting Window for Covector Manager.")
                             return@intercept null
                         }
                         chain.proceed()

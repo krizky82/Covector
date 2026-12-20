@@ -11,3 +11,7 @@
 build
 /captures
 bin/
+# CI decodes the release keystore into the repo root; never let git add -A pick it up.
+*.jks
+*.keystore
+key.jks

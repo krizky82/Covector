@@ -1,0 +1,41 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="status_xposed_title">Xposed</string>
+    <string name="status_hyos_title">HyperOS</string>
+    <string name="status_framework_title">Framework</string>
+    <string name="status_active">Active</string>
+    <string name="status_degraded">Degraded</string>
+    <string name="status_inactive">Inactive</string>
+    <string name="status_mismatched">Version mismatch</string>
+    <string name="status_checking">Checking</string>
+    <string name="status_hyos_ready">Ready</string>
+    <string name="status_hyos_degraded">Degraded</string>
+    <string name="status_hyos_unavailable">Not started</string>
+    <string name="status_hyos_disabled">Disabled</string>
+    <string name="status_hyos_scoped_apps">%1$d scoped apps</string>
+    <string name="status_hyos_scope_unknown">Scope unavailable</string>
+    <string name="status_system_server">system_server attached</string>
+    <string name="status_sepolicy">policy loaded</string>
+    <string name="status_dex2oat">dex2oat ok</string>
+    <string name="status_detail_open">Details</string>
+    <string name="status_logs_open">Logs</string>
+    <string name="credits_title">Credits</string>
+    <string name="credits_maintainer">JingMatrix — maintainer</string>
+    <string name="credits_upstream">Built on LSPosed, EdXposed, Magisk, KernelSU, LSPlant, Dobby and xz-embedded.</string>
+    <string name="theme_system">System</string>
+    <string name="theme_light">Light</string>
+    <string name="theme_dark">Dark</string>
+    <string name="action_dismiss">Dismiss</string>
+    <string name="pill_hyperos">HyperOS</string>
+    <string name="home_tagline">Xposed · Zygisk Next API · HyperOS runtime</string>
+    <string name="home_chip_xposed">Xposed</string>
+    <string name="home_chip_zygisk">Zygisk</string>
+    <string name="home_chip_dex2oat">dex2oat</string>
+    <string name="home_chip_hyperos">HyperOS</string>
+    <string name="home_framework">Framework</string>
+    <string name="home_kernel">Kernel</string>
+    <string name="home_android">Android</string>
+    <string name="home_device">Device</string>
+    <string name="home_system_status">System status</string>
+    <string name="home_open_settings">Open appearance and settings</string>
+</resources>

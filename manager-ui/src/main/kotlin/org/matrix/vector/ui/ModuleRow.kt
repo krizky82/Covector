@@ -49,7 +49,7 @@ private val VERSION_WIDTH = 104.dp
 private val REACH_BAND = REACH_ICON_SIZE + 2.dp
 
 /**
- * One module in a list — the shared design behind Vector's Manage screen and LSPatch's.
+ * One module in a list — the shared design behind Covector's Manage screen and LSPatch's.
  *
  * The icon is left exactly as the module ships it, never wrapped in a coloured well that would make
  * every module look like it belonged to the manager rather than to its author. The **module's own
@@ -62,7 +62,7 @@ private val REACH_BAND = REACH_ICON_SIZE + 2.dp
  * Everything a host does not have collapses cleanly: pass no reach ([reachIcons]/[reachLeading]) and
  * the reach strip reserves no space; pass no [onIconClick] and the icon is inert; pass a [note] and it
  * stands in for the description (a load failure, an incompatibility). LSPatch, whose modules are just
- * installed APKs, leaves all of that at its defaults and still gets the same row Vector does.
+ * installed APKs, leaves all of that at its defaults and still gets the same row Covector does.
  *
  * The reach — who this row touches — is a first-class part of the row, not a slot a host positions:
  * a module's scope (the apps it hooks) and an app's reach (the modules hooking it) are the same

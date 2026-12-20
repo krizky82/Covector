@@ -814,9 +814,9 @@ class GitHubRepository(
      * stable release look older than every canary.
      *
      * **Only releases of this product count, and that is not pedantry.** The version code restarted
-     * when LSPosed became Vector: this repository's own release list holds `LSPosed-v1.11.0-7209`
-     * beside `Vector-v2.0-3021`, so a plain numeric comparison makes the *older* project look four
-     * thousand builds newer, and the manager would offer LSPosed 1.11.0 to a Vector device as an
+     * when LSPosed became Covector: this repository's own release list holds `LSPosed-v1.11.0-7209`
+     * beside `Covector-v2.0-3021`, so a plain numeric comparison makes the *older* project look four
+     * thousand builds newer, and the manager would offer LSPosed 1.11.0 to a Covector device as an
      * update — a cross-product downgrade, flashed with root. Matching the [ZIP_PREFIX] asset prefix
      * is what keeps the comparison inside one numbering scheme.
      */
@@ -925,7 +925,7 @@ class GitHubRepository(
 
     companion object {
         const val OWNER = "JingMatrix"
-        const val REPO = "$OWNER/Vector"
+        const val REPO = "$OWNER/Covector"
         const val REPO_URL = "https://github.com/$REPO"
         const val ISSUES_URL = "$REPO_URL/issues"
         const val PULLS_URL = "$REPO_URL/pulls"
@@ -949,7 +949,7 @@ class GitHubRepository(
          * The release list still carries the pre-rename LSPosed builds, whose version codes are
          * from a different and higher numbering; see `versionCode()`.
          */
-        private const val ZIP_PREFIX = "Vector-"
+        private const val ZIP_PREFIX = "Covector-"
 
         /** CI keeps five; a few extra are fetched so a stable release among them costs nothing. */
         private const val CANARY_FETCH = 12

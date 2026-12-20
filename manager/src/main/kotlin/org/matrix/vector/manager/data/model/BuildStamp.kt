@@ -47,12 +47,12 @@ data class BuildStamp(val commit: String?, val modified: Boolean) {
  * and a hyphen inside either is harmless because everything after the first one is the origin.
  *
  * - `93d66473` — a local build of a clean tree.
- * - `93d66473-JingMatrix-Vector` — CI, from `JingMatrix/Vector`.
+ * - `93d66473-JingMatrix-Covector` — CI, from `JingMatrix/Covector`.
  * - `93d66473+thinkpad` — a local build with uncommitted changes, named by the machine that made it.
  *
  * A stamp that does not start with a commit yields a null one, which everywhere it is asked means
  * "I cannot tell" rather than "these differ". That covers the shape shipped between #809 and this
- * change, `JingMatrix-Vector-93d66473`, which is what the canaries already on people's devices
+ * change, `JingMatrix-Covector-93d66473`, which is what the canaries already on people's devices
  * carry: they are shown as they were recorded and claimed to be neither installed nor divergent,
  * which is the truthful answer for a build whose stamp this cannot read.
  */

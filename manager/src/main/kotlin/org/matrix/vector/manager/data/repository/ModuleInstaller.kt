@@ -32,7 +32,7 @@ import org.matrix.vector.manager.logW
  * dialog matters.** Parasitically the manager runs inside `com.android.shell`, which holds
  * `android.permission.INSTALL_PACKAGES` — so the commit below installs a third-party APK with no
  * system confirmation whatsoever. Standalone, the same code produces the usual
- * `REQUEST_INSTALL_PACKAGES` prompt. In the mode most people run, Vector's own confirmation is the
+ * `REQUEST_INSTALL_PACKAGES` prompt. In the mode most people run, Covector's own confirmation is the
  * *only* consent gate there is, so it must name what is about to happen before anything is
  * downloaded. See ConfirmInstall, which asks the platform which of the two modes it is in.
  *

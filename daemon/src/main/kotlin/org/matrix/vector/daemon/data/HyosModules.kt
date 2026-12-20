@@ -1,5 +1,6 @@
 package org.matrix.vector.daemon.data
 
+import android.content.pm.ApplicationInfo
 import android.os.Build
 import android.os.ParcelFileDescriptor
 import android.system.Os
@@ -8,14 +9,17 @@ import android.util.Log
 import java.io.File
 import java.io.FileDescriptor
 import java.io.IOException
+import java.util.concurrent.ConcurrentHashMap
 import java.util.zip.ZipFile
 import java.nio.file.Files
 import java.nio.file.StandardCopyOption
+import org.matrix.vector.daemon.env.HyosProtocol
+import org.matrix.vector.daemon.env.HyosSocketServer
 import org.matrix.vector.daemon.system.MATCH_ALL_FLAGS
 import org.matrix.vector.daemon.system.getPackageInfoCompat
 import org.matrix.vector.daemon.system.packageManager
 
-private const val TAG = "VectorHyosModules"
+private const val TAG = "Modules"
 
 /** A native_init list larger than this is ignored. */
 private const val MAX_LIST_BYTES = 64 * 1024
@@ -59,21 +63,22 @@ object HyosModules {
   private val snapLock = Any()
   private var snapT0 = 0L
   private var snapFiles: List<HyosScopeSnapshot.FileStamp> = emptyList()
-  private var snapLastAttempt = 0L
 
   private fun currentStamp(path: String): HyosScopeSnapshot.Current? =
       runCatching {
-            val f = File(path)
-            if (!f.exists()) null
-            else HyosScopeSnapshot.Current(Os.stat(path).st_ino, f.lastModified())
+            // Two stat calls instead of exists() + stat + lastModified(). The Rust companion uses
+            // follow-based metadata for both fields, so match it here.
+            val inode = Os.stat(path).st_ino
+            val mtime = File(path).lastModified()
+            HyosScopeSnapshot.Current(inode, mtime)
           }
           .getOrNull()
 
   /**
    * Keeps `<hyos dir>/scope` current: a list of the apps that have an enabled module scoped to
-   * them, which the companion uses to answer unscoped apps without asking us. Rewritten only when
-   * the configuration files changed since it was read (and at most every 2 s), so the common call
-   * is a few stats. Never throws.
+    * them, which the companion uses to answer unscoped apps without asking us. Rewritten when the
+    * configuration files changed since it was read; a known-invalid snapshot is rewritten at once
+    * instead of leaving later apps to pay a daemon round trip. Never throws.
    */
   fun ensureScopeSnapshot() {
     runCatching {
@@ -82,9 +87,9 @@ object HyosModules {
                 HyosScopeSnapshot.isValid(snapT0, snapFiles, ::currentStamp)) {
               return
             }
+            // The snapshot is already known to be unusable: rewrite it now instead of leaving
+            // every later app to pay a full daemon round trip for up to 2 s.
             val now = System.currentTimeMillis()
-            if (now - snapLastAttempt < 2000) return
-            snapLastAttempt = now
             // Order matters: stamp the files and the clock BEFORE reading the rows, so a write that
             // lands during or after the read always looks newer than the snapshot.
             val db = FileSystem.dbPath.path
@@ -107,10 +112,45 @@ object HyosModules {
             Files.move(tmp, target, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
             snapT0 = now
             snapFiles = files
+            HyosSocketServer.markSnapshot(true)
+            appInfoCache.clear() // a config/package change may have moved a module APK
           }
         }
-        .onFailure { Log.w(TAG, "Cannot update the scope snapshot", it) }
+        .onFailure {
+          HyosSocketServer.markSnapshot(false)
+          Log.w(TAG, "Cannot update the scope snapshot", it)
+        }
   }
+
+  /** Apps in the snapshot that actually have an enabled native_init module scoped to them. */
+  fun hookedPackages(): Set<String> {
+    val scope = FileSystem.hyosDirPath.resolve("scope").toFile()
+    if (!scope.isFile) return emptySet()
+    val apps =
+        runCatching {
+              scope.readLines().mapNotNull { line ->
+                val parts = line.split(' ')
+                if (parts.size == 3 && parts[0] == "app") {
+                  parts[2] to (parts[1].toIntOrNull() ?: return@mapNotNull null)
+                } else null
+              }
+            }
+            .getOrNull() ?: return emptySet()
+    return apps
+        .filter { (pkg, user) -> scopedFor(pkg, user).isNotEmpty() }
+        .map { (pkg, user) -> "$pkg:$user" }
+        .toSet()
+  }
+
+  /** Number of apps in a currently valid snapshot, or -1 when it is absent or stale. */
+  fun scopedAppCount(): Int =
+      synchronized(snapLock) {
+        if (snapFiles.isEmpty() || !HyosScopeSnapshot.isValid(snapT0, snapFiles, ::currentStamp)) {
+          HyosSocketServer.markSnapshot(false)
+          return -1
+        }
+        FileSystem.hyosDirPath.resolve("scope").toFile().readLines().count { it.startsWith("app ") }
+      }
 
   private fun scopeRows(pkg: String, userId: Int): List<HyosScopeRow> {
     val rows = mutableListOf<HyosScopeRow>()
@@ -171,6 +211,12 @@ object HyosModules {
   }
 
   private val cacheLock = Any()
+
+  // Include the recorded APK path so an in-place update to a different sourceDir cannot serve a
+  // stale ApplicationInfo to every later app launch.
+  private data class PkgKey(val pkg: String, val userId: Int, val apkPath: String?)
+  private data class AppInfoCache(val info: ApplicationInfo?)
+  private val appInfoCache = ConcurrentHashMap<PkgKey, AppInfoCache>()
 
   /** One declared library: its name, its zip entry, and where the entry can be mapped in place (or null). */
   private data class LibInfo(val name: String, val entry: String, val stored: HyosStoredEntry?)
@@ -239,13 +285,17 @@ object HyosModules {
   private fun resolve(row: HyosScopeRow, userId: Int): List<HyosModule> {
     // The path in the row is what was last recorded and may be stale after an update, so the
     // package manager's current answer goes first and the row is the fallback.
+    val key = PkgKey(row.modulePkg, userId, row.apkPath)
     val info =
-        runCatching {
-              packageManager
-                  ?.getPackageInfoCompat(row.modulePkg, MATCH_ALL_FLAGS, userId)
-                  ?.applicationInfo
-            }
-            .getOrNull()
+        appInfoCache[key]?.info
+            ?: runCatching {
+                  packageManager
+                      ?.getPackageInfoCompat(row.modulePkg, MATCH_ALL_FLAGS, userId)
+                      ?.applicationInfo
+                }
+                .getOrNull()
+                // A null answer (module mid-update, package manager busy) is not remembered.
+                .also { if (it != null) appInfoCache[key] = AppInfoCache(it) }
     val candidates =
         HyosSelection.apkCandidates(
             listOf(info?.sourceDir) + info?.splitSourceDirs.orEmpty(), row.apkPath)
@@ -280,14 +330,30 @@ object HyosModules {
   fun openLibrary(module: HyosModule): HyosLibrary? {
     if (module.libOffset > 0) {
       // Stored and aligned in the APK: hand over the APK itself, the loader maps the entry in place.
+      // The offset/size were computed from an earlier open of this path; re-check them against the
+      // fd we actually send, since the APK can be replaced between the two opens.
       runCatching {
-            Os.open(module.apkPath, OsConstants.O_RDONLY or OsConstants.O_CLOEXEC, 0)
+            val fd = Os.open(module.apkPath, OsConstants.O_RDONLY or OsConstants.O_CLOEXEC, 0)
+            val st =
+                runCatching { Os.fstat(fd) }
+                    .onFailure { Os.close(fd) }
+                    .getOrThrow()
+            val valid =
+                (st.st_mode and OsConstants.S_IFMT) == OsConstants.S_IFREG &&
+                    module.libSize > 0 &&
+                    module.libOffset <= st.st_size &&
+                    module.libSize <= st.st_size - module.libOffset
+            if (!valid) {
+              Os.close(fd)
+              Log.w(TAG, "Stale APK range for ${module.id}: offset=${module.libOffset} size=${module.libSize}; re-extracting")
+              null
+            } else {
+              HyosLibrary(fd, module.libOffset, module.libSize)
+            }
           }
           .onFailure { Log.w(TAG, "Cannot open ${module.apkPath} for ${module.id}", it) }
           .getOrNull()
-          ?.let {
-            return HyosLibrary(it, module.libOffset, module.libSize)
-          }
+          ?.let { return it }
     }
     if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return null
     val key = apkKeyOf(module.apkPath)?.let { LibKey(it, module.libEntry) }
@@ -334,7 +400,7 @@ object HyosModules {
         val entry = zip.getEntry(module.libEntry) ?: throw IOException("${module.libEntry} gone")
         if (entry.size > MAX_LIB_BYTES) throw IOException("${module.libEntry} too large")
         val flags = OsConstants.MFD_CLOEXEC or (if (sealable) MFD_ALLOW_SEALING else 0)
-        val fd = Os.memfd_create("vxh:${module.id}".take(200), flags)
+        val fd = Os.memfd_create("${HyosProtocol.token}:${module.id}".take(200), flags)
         try {
           if (entry.size > 0) Os.ftruncate(fd, entry.size) // allocate once instead of regrowing
           var total = 0L
