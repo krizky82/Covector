@@ -31,12 +31,15 @@ typedef void (*LogMessageFn)(int, const char*, const char*);
 
 static HookFunType g_hook;
 static atomic_int g_hooked;
-static LogMessageFn g_orig;
+static _Atomic(LogMessageFn) g_orig;
+static atomic_int g_failed; /* a failed hook is final: stop retrying */
 
 static void repl(int level, const char* a, const char* b) {
     __android_log_print(ANDROID_LOG_INFO, TAG, SYM "(level=%d, %s | %s)", level,
                         a ? a : "(null)", b ? b : "(null)");
-    if (g_orig) g_orig(level, a, b); /* never call through a failed hook */
+    /* Published only after the hook call returns, so repl never calls a half-written pointer. */
+    LogMessageFn orig = atomic_load(&g_orig);
+    if (orig) orig(level, a, b);
 }
 
 static int ends_with(const char* s, const char* suffix) {
@@ -63,19 +66,20 @@ static uintptr_t lib_base(const char* needle) {
 static int install_hook(void* target) {
     if (!target || !g_hook) return 0;
     if (atomic_exchange(&g_hooked, 1)) return 0;
-    if (g_hook(target, (void*)repl, (void**)&g_orig) != 0) {
-        g_orig = NULL;
-        atomic_store(&g_hooked, 0);
+    void* backup = NULL;
+    if (g_hook(target, (void*)repl, &backup) != 0) {
+        atomic_store(&g_failed, 1);
         __android_log_print(ANDROID_LOG_ERROR, TAG, "hook %s failed", SYM);
         return 0;
     }
+    atomic_store(&g_orig, (LogMessageFn)backup);
     __android_log_print(ANDROID_LOG_INFO, TAG, "hooked %s at %p", SYM, target);
     return 1;
 }
 
 static void on_library_loaded(const char* name, void* handle) {
     if (name && handle) __android_log_print(ANDROID_LOG_INFO, TAG, "loaded %s", name);
-    if (!name || !handle || atomic_load(&g_hooked) || !ends_with(name, LIB_SUFFIX)) return;
+    if (!name || !handle || atomic_load(&g_hooked) || atomic_load(&g_failed) || !ends_with(name, LIB_SUFFIX)) return;
     void* target = dlsym(handle, SYM);
     if (!target) {
         __android_log_print(ANDROID_LOG_WARN, TAG, "%s not found in %s", SYM, name);
@@ -85,8 +89,9 @@ static void on_library_loaded(const char* name, void* handle) {
 }
 
 /* native_init runs before the app maps its own Rust library; wait for it in the background. */
-static void* hook_when_mapped(void*) {
-    for (int i = 0; i < 100 && !atomic_load(&g_hooked); ++i) {
+static void* hook_when_mapped(void* unused) {
+    (void)unused;
+    for (int i = 0; i < 100 && !atomic_load(&g_hooked) && !atomic_load(&g_failed); ++i) {
         uintptr_t base = lib_base("libweather_app.so");
         if (base) install_hook((void*)(base + SYM_OFFSET));
         usleep(100000);

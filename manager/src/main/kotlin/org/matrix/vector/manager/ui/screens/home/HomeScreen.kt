@@ -232,6 +232,11 @@ fun HomeScreen(
     if (presence.parasitic && !promptDismissed) {
       Spacer(Modifier.height(12.dp))
       Text(stringResource(R.string.launcher_prompt_title), style = MaterialTheme.typography.titleSmall)
+      Text(
+          stringResource(R.string.launcher_prompt_body),
+          style = MaterialTheme.typography.bodyMedium,
+          color = MaterialTheme.colorScheme.onSurfaceVariant,
+      )
       TextButton(onClick = { viewModel.dismissLauncherPrompt() }) {
         Text(stringResource(UiR.string.action_dismiss))
       }
