@@ -1,7 +1,7 @@
 //! Thin, bounded wrappers over the OS calls the companion needs. Everything here that waits takes an
 //! absolute monotonic deadline (see [`mono_ms`]); nothing blocks without one.
 
-use std::ffi::CString;
+use std::ffi::{CStr, CString};
 use std::io;
 use std::os::fd::{AsRawFd, FromRawFd, OwnedFd, RawFd};
 use std::sync::OnceLock;
@@ -188,10 +188,15 @@ pub fn send_all(fd: RawFd, bytes: &[u8], fds: &[RawFd], deadline: i64) -> bool {
 /// Connects to a unix stream socket with a timeout. The returned fd is blocking.
 pub fn connect_unix(path: &str, timeout_ms: i32) -> Option<OwnedFd> {
     let c = CString::new(path).ok()?;
+    connect_unix_c(&c, timeout_ms)
+}
+
+/// Same as [`connect_unix`], for callers that keep the path as a `CString` across connections.
+pub fn connect_unix_c(path: &CStr, timeout_ms: i32) -> Option<OwnedFd> {
     let mut addr: libc::sockaddr_un = unsafe { std::mem::zeroed() };
     addr.sun_family = libc::AF_UNIX as _;
-    let bytes = c.as_bytes_with_nul();
-    if bytes.len() > addr.sun_path.len() || path.is_empty() {
+    let bytes = path.to_bytes_with_nul();
+    if bytes.len() > addr.sun_path.len() || bytes.len() <= 1 {
         return None;
     }
     for (i, b) in bytes.iter().enumerate() {

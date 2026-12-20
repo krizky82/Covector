@@ -110,7 +110,7 @@ jobs:
           path: |
             ~/.ccache
             ${{ github.workspace }}/.ccache
-          key: ${{ runner.os }}-ccache-${{ hashFiles('**/build.gradle') }}-${{ hashFiles('**/CMakeLists.txt') }}
+          key: ${{ runner.os }}-ccache-${{ hashFiles('**/build.gradle', '**/build.gradle.kts', 'gradle.properties', '**/CMakeLists.txt', '**/*.c', '**/*.cc', '**/*.cpp', '**/*.cxx', '**/*.h', '**/*.hpp', '**/*.rs', '**/Cargo.toml', '**/Cargo.lock') }}
           restore-keys: |
             ${{ runner.os }}-ccache-
 

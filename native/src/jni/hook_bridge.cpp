@@ -35,6 +35,58 @@ struct HookItem {
     std::multimap<jint, jobject, std::greater<>> legacy_callbacks;
     std::multimap<jint, jobject, std::greater<>> modern_callbacks;
 
+    // The callback snapshot is immutable once published; a call in flight keeps its local reference
+    // even after a hook changes and this global reference is replaced. Both this field and the two
+    // multimaps are protected by the monitor on the backup object.
+    jobject snapshot = nullptr;
+
+    // Invalidate under the backup monitor, before or after changing the callback lists.
+    void InvalidateSnapshot(JNIEnv *env) {
+        if (snapshot != nullptr) {
+            env->DeleteGlobalRef(snapshot);
+            snapshot = nullptr;
+        }
+    }
+
+    // Returns a local reference. Must be called under the backup monitor.
+    jobjectArray Snapshot(JNIEnv *env, jclass callback_class) {
+        if (snapshot != nullptr) {
+            return static_cast<jobjectArray>(env->NewLocalRef(snapshot));
+        }
+
+        jclass obj_class = env->FindClass("java/lang/Object");
+        // An existing zero-length array is the reliable way to get Object[]'s class.
+        jobjectArray dummy = env->NewObjectArray(0, obj_class, nullptr);
+        jclass obj_array_class = env->GetObjectClass(dummy);
+        jobjectArray result = env->NewObjectArray(2, obj_array_class, nullptr);
+
+        jobjectArray modern =
+            env->NewObjectArray(static_cast<jsize>(modern_callbacks.size()), callback_class, nullptr);
+        jobjectArray legacy =
+            env->NewObjectArray(static_cast<jsize>(legacy_callbacks.size()), obj_class, nullptr);
+        jsize index = 0;
+        for (const auto &entry : modern_callbacks) {
+            env->SetObjectArrayElement(modern, index++, entry.second);
+        }
+        index = 0;
+        for (const auto &entry : legacy_callbacks) {
+            env->SetObjectArrayElement(legacy, index++, entry.second);
+        }
+        env->SetObjectArrayElement(result, 0, modern);
+        env->SetObjectArrayElement(result, 1, legacy);
+
+        env->DeleteLocalRef(modern);
+        env->DeleteLocalRef(legacy);
+        env->DeleteLocalRef(dummy);
+
+        // Publish one global reference for every later call; the outer array owns both inner ones.
+        snapshot = env->NewGlobalRef(result);
+        if (snapshot == nullptr) return result;  // No cache on OOM, but this call still succeeds.
+        jobjectArray local = static_cast<jobjectArray>(env->NewLocalRef(snapshot));
+        env->DeleteLocalRef(result);
+        return local;
+    }
+
 private:
     // The backup is an atomic jobject.
     // This is crucial for thread safety during the initial hooking process.
@@ -377,6 +429,7 @@ VECTOR_DEF_NATIVE_METHOD(jboolean, HookBridge, hookMethod, jboolean useModernApi
     } else {
         hook_item->legacy_callbacks.emplace(priority, env->NewGlobalRef(callback));
     }
+    hook_item->InvalidateSnapshot(env);
     return JNI_TRUE;
 }
 
@@ -406,6 +459,7 @@ VECTOR_DEF_NATIVE_METHOD(jboolean, HookBridge, unhookMethod, jboolean useModernA
         if (env->IsSameObject(i->second, callback)) {
             env->DeleteGlobalRef(i->second);  // Clean up the global reference.
             callbacks.erase(i);
+            hook_item->InvalidateSnapshot(env);
             return JNI_TRUE;
         }
     }
@@ -461,6 +515,7 @@ VECTOR_DEF_NATIVE_METHOD(jboolean, HookBridge, replaceCallback, jboolean useMode
             callbacks.erase(i);
             callbacks.emplace(newPriority, replacement);
         }
+        hook_item->InvalidateSnapshot(env);
         return JNI_TRUE;
     }
 
@@ -878,40 +933,10 @@ VECTOR_DEF_NATIVE_METHOD(jobjectArray, HookBridge, callbackSnapshot, jclass call
     jobject backup = hook_item->GetBackup();
     if (!backup) return nullptr;
 
-    // Lock to ensure a consistent snapshot of the callback lists.
+    // The monitor covers both the lists and the published snapshot. Almost every hooked call
+    // now pays for one NewLocalRef instead of three NewObjectArray calls plus two list walks.
     lsplant::JNIMonitor monitor(env, backup);
-
-    // Get the generic Object class
-    jclass obj_class = env->FindClass("java/lang/Object");
-
-    // Construct the result array Object[2][]
-    // Use an existing array to reliably get the Class for Object[]
-    jobjectArray dummy_array = env->NewObjectArray(0, obj_class, nullptr);
-    jclass obj_array_class = env->GetObjectClass(dummy_array);
-    jobjectArray res = env->NewObjectArray(2, obj_array_class, nullptr);
-
-    // Create modern and legacy arrays
-    // Use 'callback_class' (CovectorHookRecord) for the modern array for strict type safety
-    jobjectArray modern =
-        env->NewObjectArray((jsize)hook_item->modern_callbacks.size(), callback_class, nullptr);
-    jobjectArray legacy =
-        env->NewObjectArray((jsize)hook_item->legacy_callbacks.size(), obj_class, nullptr);
-
-    jsize i = 0;
-    for (const auto &callback_pair : hook_item->modern_callbacks) {
-        env->SetObjectArrayElement(modern, i++, callback_pair.second);
-    }
-
-    i = 0;
-    for (const auto &callback_pair : hook_item->legacy_callbacks) {
-        env->SetObjectArrayElement(legacy, i++, callback_pair.second);
-    }
-
-    env->SetObjectArrayElement(res, 0, modern);
-    env->SetObjectArrayElement(res, 1, legacy);
-    env->DeleteLocalRef(modern);
-    env->DeleteLocalRef(legacy);
-    return res;
+    return hook_item->Snapshot(env, callback_class);
 }
 
 /**

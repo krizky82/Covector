@@ -15,6 +15,7 @@
 #include <vector>
 
 #include "common/logging.h"
+#include "elf/vxe.h"
 
 namespace vector::native {
 
@@ -145,130 +146,29 @@ ElfImage::ElfImage(std::string_view lib_name) : path_(lib_name) {
     }
 
     header_ = static_cast<ElfW(Ehdr) *>(file_map_);
-    parseHeaders(header_, file_size_);
+    parser_ = vxe_parse_image(file_map_, file_size_);
+    if (parser_ == nullptr) {
+        LOGE("Failed to parse ELF headers for {}", path_.c_str());
+        base_ = nullptr;
+        return;
+    }
+    bias_ = static_cast<ElfW(Addr)>(vxe_bias(parser_));
 
-    // Check for and handle compressed debug symbols.
-    if (decompressGnuDebugData()) {
-        header_debugdata_ = PtrOffset<ElfW(Ehdr) *>(elf_debugdata_.data(), 0);
-        // Re-parse to find the .symtab and its .strtab from the debug data.
-        parseHeaders(header_debugdata_, elf_debugdata_.size());
+    // Check for and handle compressed debug symbols. The Rust parser merges only the .symtab from
+    // this image; the main file's dynamic symbol tables and hash tables stay in force.
+    if (decompressGnuDebugData() &&
+        vxe_add_symtab(parser_, elf_debugdata_.data(), elf_debugdata_.size()) == 0) {
+        LOGW("Failed to parse .gnu_debugdata symbols for {}", path_.c_str());
     }
 }
 
 ElfImage::~ElfImage() {
+    // The parser borrows file_map_ and elf_debugdata_, so it has to die first.
+    if (parser_ != nullptr) {
+        vxe_free_image(parser_);
+    }
     if (file_map_ != nullptr) {
         munmap(file_map_, file_size_);
-    }
-}
-
-void ElfImage::parseHeaders(ElfW(Ehdr) * header, size_t image_size) {
-    if (!header || image_size < sizeof(ElfW(Ehdr))) return;
-
-    // A poisoned cache file (or a malformed ELF) must never make us dereference wild offsets.
-    const auto in_image = [image_size](uint64_t off, uint64_t len) {
-        return off <= image_size && len <= image_size - off;
-    };
-    if (!in_image(header->e_shoff, static_cast<uint64_t>(header->e_shnum) * sizeof(ElfW(Shdr)))) {
-        LOGE("ELF section headers out of bounds");
-        return;
-    }
-    ElfW(Shdr) *section_headers = PtrOffset<ElfW(Shdr) *>(header, header->e_shoff);
-    if (header->e_shnum == 0 || header->e_shstrndx >= header->e_shnum) {
-        LOGE("ELF section name index out of bounds");
-        return;
-    }
-    const ElfW(Shdr) &names = section_headers[header->e_shstrndx];
-    if (names.sh_type == SHT_NOBITS ||
-        !in_image(names.sh_offset, names.sh_size)) {
-        LOGE("ELF section name table out of bounds");
-        return;
-    }
-    const char *section_str_table = PtrOffset<const char *>(header, names.sh_offset);
-    const uint64_t name_table_size = names.sh_size;
-
-    for (int i = 0; i < header->e_shnum; ++i) {
-        ElfW(Shdr) *section_h = &section_headers[i];
-        if (section_h->sh_type != SHT_NOBITS &&
-            !in_image(section_h->sh_offset, section_h->sh_size)) {
-            LOGE("ELF section {} out of bounds", i);
-            continue;
-        }
-        const char *sname =
-            section_h->sh_name < name_table_size ? section_str_table + section_h->sh_name : "";
-
-        switch (section_h->sh_type) {
-        case SHT_DYNSYM:
-            // We only care about the first .dynsym found in the original ELF file.
-            if (dynsym_ == nullptr) {
-                dynsym_ = section_h;
-                dynsym_start_ = PtrOffset<ElfW(Sym) *>(header, section_h->sh_offset);
-            }
-            break;
-        case SHT_SYMTAB:
-            if (section_h->sh_entsize > 0 && strcmp(sname, ".symtab") == 0) {
-                symtab_start_ = PtrOffset<ElfW(Sym) *>(header, section_h->sh_offset);
-                symtab_count_ = section_h->sh_size / section_h->sh_entsize;
-            }
-            break;
-        case SHT_STRTAB:
-            // The string table for .dynsym is usually the first SHT_STRTAB after .dynsym.
-            // We identify it by checking if dynsym is found but its strtab is not.
-            if (dynsym_ != nullptr && strtab_start_ == nullptr) {
-                strtab_start_ = PtrOffset<const char *>(header, section_h->sh_offset);
-            }
-            // The string table for .symtab is explicitly named ".strtab".
-            if (strcmp(sname, ".strtab") == 0) {
-                symtab_str_start_ = PtrOffset<const char *>(header, section_h->sh_offset);
-            }
-            break;
-        case SHT_PROGBITS:
-            // The load bias is the difference between
-            // the virtual address of a loaded segment and its offset in the file.
-
-            // Ensure we skip early sections like .interp or .note
-            // by waiting until after dynsym and strtab are found.
-            if (dynsym_ == nullptr || strtab_start_ == nullptr) break;
-
-            if (!bias_calculated_ && section_h->sh_flags & SHF_ALLOC && section_h->sh_addr > 0) {
-                bias_ = section_h->sh_addr - section_h->sh_offset;
-                bias_calculated_ = true;
-            }
-            break;
-        case SHT_HASH:
-            // Standard ELF hash table.
-            if (nbucket_ == 0 && section_h->sh_size >= 2 * sizeof(uint32_t)) {
-                uint32_t *hash_data = PtrOffset<uint32_t *>(header, section_h->sh_offset);
-                nbucket_ = hash_data[0];
-                // nchain is hash_data[1]
-                bucket_ = &hash_data[2];
-                chain_ = bucket_ + nbucket_;
-            }
-            break;
-        case SHT_GNU_HASH:
-            // GNU-style hash table.
-            if (gnu_nbucket_ == 0 && section_h->sh_size >= 4 * sizeof(uint32_t)) {
-                uint32_t *hash_data = PtrOffset<uint32_t *>(header, section_h->sh_offset);
-                gnu_nbucket_ = hash_data[0];
-                gnu_symndx_ = hash_data[1];
-                gnu_bloom_size_ = hash_data[2];
-                if (gnu_bloom_size_ == 0) {
-                    gnu_nbucket_ = 0; // avoid division by zero in the lookup
-                    break;
-                }
-                gnu_shift2_ = hash_data[3];
-                uint64_t needed = 4ull * sizeof(uint32_t) +
-                                  static_cast<uint64_t>(gnu_bloom_size_) * sizeof(uintptr_t) +
-                                  static_cast<uint64_t>(gnu_nbucket_) * sizeof(uint32_t);
-                if (needed > section_h->sh_size) {
-                    gnu_nbucket_ = 0; // refuse to use a truncated hash table
-                    break;
-                }
-                gnu_bloom_filter_ = reinterpret_cast<uintptr_t *>(&hash_data[4]);
-                gnu_bucket_ = reinterpret_cast<uint32_t *>(gnu_bloom_filter_ + gnu_bloom_size_);
-                gnu_chain_ = gnu_bucket_ + gnu_nbucket_;
-            }
-            break;
-        }
     }
 }
 
@@ -360,101 +260,16 @@ bool ElfImage::decompressGnuDebugData() {
     }
 }
 
-ElfW(Addr) ElfImage::getSymbOffset(std::string_view name, uint32_t gnu_hash,
-                                   uint32_t elf_hash) const {
-    if (auto offset = gnuLookup(name, gnu_hash); offset > 0) {
-        return offset;
-    } else if (offset = elfLookup(name, elf_hash); offset > 0) {
-        return offset;
-    } else if (offset = linearLookup(name); offset > 0) {
-        return offset;
-    } else {
-        return 0;
-    }
-}
-
-ElfW(Addr) ElfImage::gnuLookup(std::string_view name, uint32_t hash) const {
-    if (gnu_nbucket_ == 0) return 0;
-
-    constexpr auto bloom_mask_bits = sizeof(ElfW(Addr)) * 8;
-    auto bloom_word = gnu_bloom_filter_[(hash / bloom_mask_bits) % gnu_bloom_size_];
-    uintptr_t mask =
-        (1ULL << (hash % bloom_mask_bits)) | (1ULL << ((hash >> gnu_shift2_) % bloom_mask_bits));
-
-    if ((bloom_word & mask) != mask) {
-        return 0;  // Not in bloom filter, definitely not here.
-    }
-
-    uint32_t sym_idx = gnu_bucket_[hash % gnu_nbucket_];
-    if (sym_idx < gnu_symndx_) return 0;
-
-    do {
-        ElfW(Sym) *sym = dynsym_start_ + sym_idx;
-        if (((gnu_chain_[sym_idx - gnu_symndx_] ^ hash) >> 1) == 0) {
-            if (std::string_view(strtab_start_ + sym->st_name) == name) {
-                return sym->st_value;
-            }
-        }
-    } while ((gnu_chain_[sym_idx++ - gnu_symndx_] & 1) == 0);
-
-    return 0;
-}
-
-ElfW(Addr) ElfImage::elfLookup(std::string_view name, uint32_t hash) const {
-    if (nbucket_ == 0) return 0;
-
-    for (uint32_t n = bucket_[hash % nbucket_]; n != 0; n = chain_[n]) {
-        ElfW(Sym) *sym = dynsym_start_ + n;
-        if (std::string_view(strtab_start_ + sym->st_name) == name) {
-            return sym->st_value;
-        }
-    }
-    return 0;
-}
-
-void ElfImage::ensureLinearMapInitialized() const {
-    // Lazily parse the .symtab section and build a map for faster lookups.
-    if (!symtabs_.empty() || !symtab_start_ || !symtab_str_start_) {
-        return;
-    }
-
-    for (ElfW(Off) i = 0; i < symtab_count_; ++i) {
-        auto *sym = &symtab_start_[i];
-        unsigned int st_type = ELF_ST_TYPE(sym->st_info);
-        // We only care about function or object symbols that have a size.
-        if ((st_type == STT_FUNC || st_type == STT_OBJECT) && sym->st_size > 0) {
-            const char *st_name = symtab_str_start_ + sym->st_name;
-            symtabs_.emplace(st_name, sym);
-        }
-    }
-}
-
-ElfW(Addr) ElfImage::linearLookup(std::string_view name) const {
-    ensureLinearMapInitialized();
-    auto it = symtabs_.find(name);
-    if (it != symtabs_.end()) {
-        return it->second->st_value;
-    }
-    return 0;
-}
-
-std::vector<ElfW(Addr)> ElfImage::linearRangeLookup(std::string_view name) const {
-    ensureLinearMapInitialized();
-    std::vector<ElfW(Addr)> res;
-    for (auto [it, end] = symtabs_.equal_range(name); it != end; ++it) {
-        res.emplace_back(it->second->st_value);
-    }
-    return res;
+ElfW(Addr) ElfImage::getSymbOffset(std::string_view name) const {
+    if (parser_ == nullptr) return 0;
+    return static_cast<ElfW(Addr)>(
+        vxe_symbol_offset(parser_, name.data(), name.size()));
 }
 
 ElfW(Addr) ElfImage::prefixLookupFirst(std::string_view prefix) const {
-    ensureLinearMapInitialized();
-    // lower_bound finds the first element not less than the prefix.
-    auto it = symtabs_.lower_bound(prefix);
-    if (it != symtabs_.end() && it->first.starts_with(prefix)) {
-        return it->second->st_value;
-    }
-    return 0;
+    if (parser_ == nullptr) return 0;
+    return static_cast<ElfW(Addr)>(
+        vxe_prefix_offset(parser_, prefix.data(), prefix.size()));
 }
 
 namespace {

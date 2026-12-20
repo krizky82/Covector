@@ -44,7 +44,7 @@ for src in "$here"/*_test.cpp; do
     if [ -f "$here/$name.rust" ]; then
         rust_link=("$out/logstub.o" -L"$(dirname "$rust_lib")" -lvector_hyos_companion -lpthread -ldl -lm)
     fi
-    if ! "$CXX" -std=$std -Wall -Wextra -UNDEBUG -I"$here" -I"$here/.." -o "$out/$name" "$src" "${extra[@]}" "${rust_link[@]}"; then
+    if ! "$CXX" -std=$std -Wall -Wextra -UNDEBUG -I"$here" -I"$here/.." -I"$here/../../../native/include" -o "$out/$name" "$src" "${extra[@]}" "${rust_link[@]}"; then
         echo "FAIL (compile): $name"; fail=$((fail+1)); continue
     fi
     if "$out/$name"; then echo "PASS: $name"; else echo "FAIL (run): $name"; fail=$((fail+1)); fi

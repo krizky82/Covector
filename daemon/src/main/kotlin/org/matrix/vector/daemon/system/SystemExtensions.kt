@@ -254,15 +254,13 @@ fun IPackageManager.getInstalledPackagesFromAllUsers(
   }
 
   if (filterNoProcess) {
-    return result
-        .parallelStream()
-        .filter {
-          getPackageInfoWithComponents(
-                  it.packageName, MATCH_ALL_FLAGS, it.applicationInfo!!.uid / PER_USER_RANGE)
-              ?.fetchProcesses()
-              ?.isNotEmpty() == true
-        }
-        .collect(Collectors.toList())
+    return result.filter { pkg ->
+      val appInfo = pkg.applicationInfo ?: return@filter false
+      if (!appInfo.processName.isNullOrEmpty()) return@filter true
+      getPackageInfoWithComponents(pkg.packageName, MATCH_ALL_FLAGS, appInfo.uid / PER_USER_RANGE)
+          ?.fetchProcesses()
+          ?.isNotEmpty() == true
+    }
   }
 
   return result

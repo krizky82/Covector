@@ -183,6 +183,31 @@ object ConfigCache {
       // used to be one set, so a module whose APK would not parse was quietly un-enabled — the
       // user had asked for it, the switch went off by itself, and nothing said why.
       val unloadable = mutableMapOf<String, Int>()
+      val users = (userManager?.getRealUsers() ?: emptyList()).sortedBy { it.id }
+      // No users means the question could not be asked, not that the answer is no. `getRealUsers`
+      // swallows a null binder and any failure of `IUserManager.getUsers` into an empty list, and
+      // an empty list here would send every enabled module down the not-installed path below —
+      // which deletes its row, its scope and its preferences. A transient failure to reach the
+      // user service would wipe the configuration of every module on the device.
+      if (users.isEmpty()) {
+        Log.w(TAG, "No users available; skipping this rebuild rather than assuming nothing exists")
+        return
+      }
+      val pkgInfoCache = mutableMapOf<Pair<String, Int>, android.content.pm.PackageInfo?>()
+      val componentInfoCache = mutableMapOf<Pair<String, Int>, android.content.pm.PackageInfo?>()
+      val packageAvailableCache = mutableMapOf<Pair<String, Int>, Boolean>()
+      fun cachedPkgInfo(pkg: String, userId: Int) =
+          pkgInfoCache.getOrPut(pkg to userId) {
+            packageManager?.getPackageInfoCompat(pkg, MATCH_ALL_FLAGS, userId)
+          }
+      fun cachedComponentInfo(pkg: String, userId: Int) =
+          componentInfoCache.getOrPut(pkg to userId) {
+            packageManager?.getPackageInfoWithComponents(pkg, MATCH_ALL_FLAGS, userId)
+          }
+      fun cachedPackageAvailable(pkg: String, userId: Int) =
+          packageAvailableCache.getOrPut(pkg to userId) {
+            packageManager?.isPackageAvailable(pkg, userId, true) == true
+          }
 
       ModuleDatabase.enabledModuleRows().forEach { row ->
         val pkgName = row.packageName
@@ -192,17 +217,6 @@ object ConfigCache {
         val oldModule = oldState.modules[pkgName]
 
         var pkgInfo: android.content.pm.PackageInfo? = null
-        val users = userManager?.getRealUsers() ?: emptyList()
-        // No users means the question could not be asked, not that the answer is no. `getRealUsers`
-        // swallows a null binder and any failure of `IUserManager.getUsers` into an empty list, and
-        // an empty list here sends *every* enabled module down the not-installed path below — which
-        // deletes its row, its scope and its preferences. A transient failure to reach the user
-        // service would wipe the configuration of every module on the device.
-        if (users.isEmpty()) {
-          Log.w(
-              TAG, "No users available; skipping this rebuild rather than assuming nothing exists")
-          return
-        }
         // Every user, not the first one that answers, because which users hold the module is what
         // keeps it out of a user that never installed it.
         //
@@ -226,11 +240,11 @@ object ConfigCache {
         // A holder wins the ApplicationInfo, so the data directory the module is handed is one
         // that exists; the lowest user id among them, so it stays put as other users come and go.
         var anyPkgInfo: android.content.pm.PackageInfo? = null
-        for (user in users.sortedBy { it.id }) {
-          val info = packageManager?.getPackageInfoCompat(pkgName, MATCH_ALL_FLAGS, user.id)
+        for (user in users) {
+          val info = cachedPkgInfo(pkgName, user.id)
           if (info?.applicationInfo == null) continue
           if (anyPkgInfo == null) anyPkgInfo = info
-          if (packageManager?.isPackageAvailable(pkgName, user.id, true) != true) continue
+          if (!cachedPackageAvailable(pkgName, user.id)) continue
           moduleUsers[pkgName] = moduleUsers[pkgName].orEmpty() + user.id
           if (pkgInfo == null) pkgInfo = info
         }
@@ -384,7 +398,7 @@ object ConfigCache {
         // for user 11 alone was observed loading into and hooking a user 0 app.
         if (userId !in holders) return@forEach
 
-        val pkgInfo = packageManager?.getPackageInfoWithComponents(appPkg, MATCH_ALL_FLAGS, userId)
+        val pkgInfo = cachedComponentInfo(appPkg, userId)
         if (pkgInfo?.applicationInfo == null) return@forEach
 
         val processNames = pkgInfo.fetchProcesses()
@@ -423,9 +437,7 @@ object ConfigCache {
             // The users holding it, for the same reason as the self-scope above: the other users
             // have no copy for the module to report itself active in.
             moduleUsers[module.packageName].orEmpty().forEach { userId ->
-              val pkgInfo =
-                  packageManager?.getPackageInfoWithComponents(
-                      module.packageName, MATCH_ALL_FLAGS, userId) ?: return@forEach
+              val pkgInfo = cachedComponentInfo(module.packageName, userId) ?: return@forEach
               val moduleUid = pkgInfo.applicationInfo?.uid ?: return@forEach
               pkgInfo.fetchProcesses().forEach { processName ->
                 addToScope(processName, moduleUid, module)

@@ -1,9 +1,10 @@
 //! Everything the connection logic needs from the outside world, so tests can swap it. The
 //! production values come from [`Env::production`].
 
+use std::ffi::CString;
 use std::os::fd::{OwnedFd, RawFd};
 use std::path::PathBuf;
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 use crate::protocol::{daemon_socket_path, state_root};
 use crate::sys;
@@ -84,10 +85,26 @@ pub struct Env {
 
 impl Env {
     /// The real daemon socket, /proc based liveness, pidfd watching, detached threads.
+    ///
+    /// Built once, not per connection: the state path and the daemon socket path are immutable for
+    /// the life of an installed module, and `CString::new` was being paid on every scoped app start.
+    /// Clones share the same closures and path, so a watcher keeps the environment cheaply.
     pub fn production() -> Env {
-        Env {
-            state_dir: PathBuf::from(state_root()),
-            connect_daemon: Arc::new(|| sys::connect_unix(&daemon_socket_path(), DAEMON_BUDGET_MS)),
+        Self::production_shared().clone()
+    }
+
+    /// The shared production environment. Hot paths use this directly; tests clone it and override
+    /// individual hooks.
+    pub fn production_shared() -> &'static Env {
+        static PRODUCTION: OnceLock<Env> = OnceLock::new();
+        PRODUCTION.get_or_init(|| {
+            let state_dir = PathBuf::from(state_root());
+            let socket = CString::new(daemon_socket_path()).ok().map(Arc::new);
+            Env {
+            state_dir,
+            connect_daemon: Arc::new(move || {
+                socket.as_ref().and_then(|s| sys::connect_unix_c(s, DAEMON_BUDGET_MS))
+            }),
             now_ms: Arc::new(sys::wall_ms),
             mono_ms: None,
             pid_alive: Arc::new(sys::pid_alive),
@@ -111,7 +128,8 @@ impl Env {
             sentinel_in_progress_ms: 30_000,
             max_inflight: 32,
             max_inflight_per_uid: 4,
-        }
+            }
+        })
     }
 
     pub fn mono(&self) -> i64 {

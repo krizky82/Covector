@@ -39,7 +39,7 @@ fn connected(fd: RawFd) {
         error("companion: cannot duplicate connection fd");
         return;
     };
-    conn::handle_connection_async(own, &Env::production());
+    conn::handle_connection_async(own, Env::production_shared());
 }
 
 #[no_mangle]

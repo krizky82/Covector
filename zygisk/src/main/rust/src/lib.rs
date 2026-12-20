@@ -3,6 +3,7 @@
 
 pub mod c_api;
 pub mod conn;
+pub mod elf;
 pub mod env;
 pub mod ffi;
 pub mod log;

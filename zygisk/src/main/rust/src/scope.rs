@@ -11,14 +11,62 @@
 //! Valid while none of the listed files was modified at or after t0 (less [`MARGIN_MS`], covering the
 //! coarse kernel clock behind file times) and every inode is unchanged. Any doubt is "not unscoped".
 
+use std::collections::HashSet;
 use std::fs;
 use std::io::Read;
 use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
-use std::path::Path;
+use std::path::{Path, PathBuf};
+use std::sync::{Mutex, MutexGuard};
 
 /// Keep equal to `HyosScopeSnapshot.MARGIN_MS`.
 pub const MARGIN_MS: i64 = 25;
 const MAX_BYTES: u64 = 256 * 1024;
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct ScopeStamp {
+    ino: u64,
+    mtime: i64,
+    mtime_nsec: i64,
+    len: u64,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct FileStamp {
+    ino: u64,
+    path: PathBuf,
+}
+
+#[derive(Clone)]
+struct Parsed {
+    t0: i64,
+    files: Vec<FileStamp>,
+    apps: HashSet<String>,
+}
+
+struct Cache {
+    dir: PathBuf,
+    scope: Option<ScopeStamp>,
+    parsed: Parsed,
+}
+
+static CACHE: Mutex<Option<Cache>> = Mutex::new(None);
+
+fn cache_lock() -> MutexGuard<'static, Option<Cache>> {
+    CACHE.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+#[cfg(test)]
+fn clear_cache() {
+    *cache_lock() = None;
+}
+
+fn scope_stamp(path: &Path) -> Option<ScopeStamp> {
+    let m = fs::symlink_metadata(path).ok()?;
+    if !m.file_type().is_file() {
+        return None;
+    }
+    Some(ScopeStamp { ino: m.ino(), mtime: m.mtime(), mtime_nsec: m.mtime_nsec(), len: m.len() })
+}
 
 fn read_whole(p: &Path) -> Option<String> {
     let mut o = fs::OpenOptions::new();
@@ -32,19 +80,31 @@ fn parse_u64(s: &str) -> Option<u64> {
     (!s.is_empty() && s.len() <= 19 && s.bytes().all(|b| b.is_ascii_digit())).then(|| s.parse().ok()).flatten()
 }
 
-/// True only if a VALID snapshot exists and lists no enabled module scoped to (`user`, `pkg`).
-/// Why a snapshot was not usable is logged, so a missing fast path is diagnosable on a device.
-pub fn says_unscoped(state_dir: &Path, pkg: &str, user: u32) -> bool {
-    match check(state_dir, pkg, user) {
-        Ok(unscoped) => unscoped,
-        Err(why) => {
-            crate::log::info(&format!("companion: scope snapshot not usable: {why}"));
-            false
+/// Checks the files the snapshot recorded, exactly as the Kotlin writer defines validity.
+fn files_current(files: &[FileStamp], t0: i64) -> Result<(), String> {
+    for file in files {
+        match (file.ino, fs::metadata(&file.path)) {
+            (0, Ok(_)) => return Err(format!("{} appeared", file.path.display())),
+            (0, Err(_)) => {}
+            (_, Err(e)) => return Err(format!("{}: {e}", file.path.display())),
+            (ino, Ok(m)) => {
+                let mtime_ms = m.mtime() * 1000 + m.mtime_nsec() / 1_000_000;
+                if m.ino() != ino {
+                    return Err(format!("{} inode changed", file.path.display()));
+                }
+                if mtime_ms + MARGIN_MS > t0 as i64 {
+                    return Err(format!(
+                        "{} modified after the snapshot (mtime {mtime_ms} t0 {t0})",
+                        file.path.display()
+                    ));
+                }
+            }
         }
     }
+    Ok(())
 }
 
-fn check(state_dir: &Path, pkg: &str, user: u32) -> Result<bool, String> {
+fn parse(state_dir: &Path) -> Result<Parsed, String> {
     let text = read_whole(&state_dir.join("scope")).ok_or("cannot read")?;
     // Every line ends in '\n'; a torn file does not.
     if !text.ends_with('\n') {
@@ -55,8 +115,8 @@ fn check(state_dir: &Path, pkg: &str, user: u32) -> Result<bool, String> {
         return Err("bad magic".into());
     }
     let t0 = lines.next().and_then(|l| l.strip_prefix("t0 ")).and_then(parse_u64).ok_or("bad t0")?;
-    let want = format!("{user} {pkg}");
-    let mut listed = false;
+    let mut files = Vec::new();
+    let mut apps = HashSet::new();
     let mut saw_app = false;
     for line in lines {
         if let Some(rest) = line.strip_prefix("file ") {
@@ -64,29 +124,49 @@ fn check(state_dir: &Path, pkg: &str, user: u32) -> Result<bool, String> {
                 return Err("file after app".into()); // files come first
             }
             let (ino, path) = rest.split_once(' ').ok_or("bad file line")?;
-            let ino = parse_u64(ino).ok_or("bad inode")?;
-            match (ino, fs::metadata(path)) {
-                (0, Ok(_)) => return Err(format!("{path} appeared")),
-                (0, Err(_)) => {}
-                (_, Err(e)) => return Err(format!("{path}: {e}")),
-                (ino, Ok(m)) => {
-                    let mtime_ms = m.mtime() * 1000 + m.mtime_nsec() / 1_000_000;
-                    if m.ino() != ino {
-                        return Err(format!("{path} inode changed"));
-                    }
-                    if mtime_ms + MARGIN_MS > t0 as i64 {
-                        return Err(format!("{path} modified after the snapshot (mtime {mtime_ms} t0 {t0})"));
-                    }
-                }
-            }
+            files.push(FileStamp { ino: parse_u64(ino).ok_or("bad inode")?, path: PathBuf::from(path) });
         } else if let Some(app) = line.strip_prefix("app ") {
             saw_app = true;
-            listed |= app == want;
+            apps.insert(app.to_string());
         } else {
             return Err("unknown line".into());
         }
     }
-    Ok(!listed)
+    files_current(&files, t0 as i64)?;
+    Ok(Parsed { t0: t0 as i64, files, apps })
+}
+
+/// True only if a VALID snapshot exists and lists no enabled module scoped to (`user`, `pkg`).
+/// Why a snapshot was not usable is logged, so a missing fast path is diagnosable on a device.
+pub fn says_unscoped(state_dir: &Path, pkg: &str, user: u32) -> bool {
+    let key = format!("{user} {pkg}");
+    let stamp = scope_stamp(&state_dir.join("scope"));
+    let cached = {
+        let cache = cache_lock();
+        match cache.as_ref() {
+            Some(c) if c.dir == state_dir && c.scope == stamp => {
+                Some(files_current(&c.parsed.files, c.parsed.t0).is_ok() && !c.parsed.apps.contains(&key))
+            }
+            _ => None,
+        }
+    };
+    if let Some(unscoped) = cached {
+        return unscoped;
+    }
+
+    match parse(state_dir) {
+        Ok(parsed) => {
+            let unscoped = !parsed.apps.contains(&key);
+            *cache_lock() = Some(Cache { dir: state_dir.to_path_buf(), scope: stamp, parsed });
+            unscoped
+        }
+        Err(why) => {
+            // A broken snapshot is never cached: the daemon may rewrite it in place without the
+            // scope file's identity changing, and the next connection must see that recovery.
+            crate::log::info(&format!("companion: scope snapshot not usable: {why}"));
+            false
+        }
+    }
 }
 
 #[cfg(test)]
@@ -132,7 +212,10 @@ mod tests {
             f
         }
         fn write(&self, text: &str) {
-            fs::write(self.dir.join("scope"), text).unwrap();
+            clear_cache();
+            let scope = self.dir.join("scope");
+            fs::write(&scope, text).unwrap();
+            set_mtime_ms(&scope, self.t0 + 1000);
         }
     }
 
@@ -159,6 +242,24 @@ mod tests {
         set_mtime_ms(&f.db, f.t0 - 10); // inside the margin
         assert!(!says_unscoped(&f.dir, "com.a", 0));
         set_mtime_ms(&f.db, f.t0 - MARGIN_MS); // boundary: valid
+        assert!(says_unscoped(&f.dir, "com.a", 0));
+    }
+
+    #[test]
+    fn cached_snapshot_invalidates_when_config_changes() {
+        let f = Fixture::new("app 0 com.other\n");
+        assert!(says_unscoped(&f.dir, "com.a", 0)); // warm the cache
+        set_mtime_ms(&f.db, f.t0 + 5);
+        assert!(!says_unscoped(&f.dir, "com.a", 0));
+        set_mtime_ms(&f.db, f.t0 - MARGIN_MS);
+        assert!(says_unscoped(&f.dir, "com.a", 0));
+    }
+
+    #[test]
+    fn cached_snapshot_invalidates_when_rewritten() {
+        let f = Fixture::new("app 0 com.a\n");
+        assert!(!says_unscoped(&f.dir, "com.a", 0)); // warm the cache
+        f.write("app 0 com.other\n");
         assert!(says_unscoped(&f.dir, "com.a", 0));
     }
 

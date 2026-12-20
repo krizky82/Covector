@@ -55,11 +55,12 @@ endif ()
 target_include_directories(${PROJECT_NAME} PUBLIC include)
 
 target_link_libraries(${PROJECT_NAME} native log)
-# Whole archive: nothing references zn_companion_module, the provider finds it with dlsym. This is
-# the only link mode verified on device; a non-whole-archive variant remains untested and is not
-# exposed as a build option.
+# Nothing references zn_companion_module from C++: ZN finds it with dlsym. Forcing that one symbol
+# with -u pulls its object (and only its transitive dependencies) out of the Rust archive; with
+# section GC the unused std/gimli/demangling members no longer inflate libzygisk.so. Whole-archive
+# had been keeping all ~469 archive members alive.
 if (RUST_LIB)
-    target_link_libraries(${PROJECT_NAME} -Wl,--whole-archive ${RUST_LIB} -Wl,--no-whole-archive)
+    target_link_libraries(${PROJECT_NAME} -Wl,-u,zn_companion_module -Wl,--gc-sections ${RUST_LIB})
 endif ()
 
 if (DEFINED DEBUG_SYMBOLS_PATH)
