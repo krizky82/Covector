@@ -18,7 +18,6 @@
     <string name="status_inactive">Chưa kích hoạt</string>
     <string name="status_mismatched">Phiên bản không khớp</string>
     <string name="status_checking">Đang kiểm tra…</string>
-    <string name="status_open_details">Mở trạng thái hệ thống</string>
 
     <string name="issue_sepolicy_title">Chưa nạp chính sách SELinux</string>
     <string name="issue_sepolicy_summary">Một số tính năng sẽ không chạy. Thường là do bản root không áp dụng các quy tắc chính sách của Covector.</string>
@@ -45,17 +44,12 @@
     <string name="info_not_injected">Chưa tiêm</string>
     <string name="status_notification">Thông báo trạng thái</string>
     <string name="status_notification_summary">Một thông báo thường trực cho biết Covector đang chạy.</string>
-    <string name="home_quarter_title">Hoạt động gần đây</string>
     <plurals name="home_commit_count">
         <item quantity="other">%1$d commit</item>
     </plurals>
     <plurals name="home_people_count">
         <item quantity="other">bởi %1$d người</item>
     </plurals>
-    <string name="home_since">từ %1$s</string>
-    <string name="home_no_activity">Không có commit nào trong sáu tháng qua.</string>
-    <string name="home_loading_activity">Đang tải hoạt động gần đây…</string>
-    <string name="home_offline">Đang hiện hoạt động đã lưu — không kết nối được GitHub.</string>
     <string name="home_bumps">%1$d bản cập nhật phụ thuộc</string>
     <string name="home_contribute">Tham gia</string>
     <string name="home_test_canary">Thử bản canary</string>
@@ -79,7 +73,6 @@
         <item quantity="other">%1$d ngày yên ắng</item>
     </plurals>
 
-    <string name="appearance_title">Giao diện</string>
     <string name="appearance_theme">Chủ đề</string>
     <string name="appearance_theme_system">Theo hệ thống</string>
     <string name="appearance_theme_light">Sáng</string>
@@ -87,8 +80,6 @@
     <string name="appearance_dynamic_color">Lấy màu từ hình nền</string>
     <string name="appearance_amoled">Đen tuyền ở chủ đề tối</string>
     <string name="appearance_amoled_summary">Tiết kiệm pin trên màn hình OLED.</string>
-    <string name="egg_two_more">Hai lần nữa…</string>
-    <string name="egg_one_more">Một lần nữa…</string>
 
     <string name="modules_empty">Chưa cài mô-đun nào.</string>
     <string name="modules_scan_failed">Không đọc được danh sách gói đã cài nên không rõ thiết bị này có những mô-đun nào. Kéo xuống để thử lại.</string>
@@ -101,7 +92,6 @@
     <string name="modules_restore_done">Đã khôi phục %1$d mô-đun, bỏ qua %2$d mô-đun chưa cài ở đây.</string>
     <string name="modules_restore_failed">Không đọc được bản sao lưu đó.</string>
     <string name="modules_search_hint">Tìm mô-đun</string>
-    <string name="modules_clear_search">Xoá tìm kiếm</string>
     <string name="modules_filter">Lọc</string>
     <string name="modules_section_active">Đang chạy</string>
     <string name="modules_section_inactive">Không chạy</string>
@@ -128,10 +118,7 @@
     <string name="ambience_none">Đứng yên</string>
 
     <string name="settings_navigation">Điều hướng</string>
-    <string name="settings_floating_nav">Điều hướng nổi</string>
-    <string name="settings_floating_nav_summary">Thay thanh điều hướng bằng một quả bóng nhỏ có thể kéo tới bất kỳ đâu. Giữ để xòe các mục ra, hoặc chạm để giữ chúng mở.</string>
 
-    <string name="settings_activity">Dòng hoạt động</string>
     <plurals name="settings_window_months">
         <item quantity="other">%1$d tháng gần nhất</item>
     </plurals>
@@ -229,10 +216,7 @@
     <string name="canary_build">canary %1$d</string>
     <string name="canary_report_title">Phát hiện điều gì chăng?</string>
     <string name="canary_report_body">Một bản canary trục trặc chính là lý do để chạy nó — báo cáo mới là thứ biến nó thành bản sửa lỗi. Hãy lấy tệp ZIP Debug nếu bạn đang truy một lỗi: nó ghi log nhiều hơn hẳn, và đó là thứ một báo cáo cần.</string>
-    <string name="home_contributors_by_commits">Nhiều commit nhất</string>
-    <string name="home_contributors_by_recent">Gần đây nhất</string>
     <string name="scope_recommended_only">Những gì mô-đun yêu cầu</string>
-    <string name="home_resting">Đang nghỉ — hoạt động đã lưu. Kéo xuống để làm mới.</string>
     <string name="report_title">Trước khi báo lỗi</string>
     <string name="report_step_canary">Hãy thử bản canary mới nhất trước</string>
     <string name="report_step_canary_body">Có thể lỗi đã được sửa rồi, và người bảo trì cần bản gỡ lỗi mới giúp được bạn. Hãy dùng bản từ master — bản dựng của pull request không ổn định.</string>
@@ -281,15 +265,10 @@
     <string name="update_rollback">Quay lại</string>
     <string name="update_reinstall">Cài lại</string>
     <string name="update_rollback_warning">Cũ hơn bản đang dùng. Nếu cơ sở dữ liệu cũ hơn, quay lại sẽ đặt lại mô-đun nào đang bật và chúng hook gì — hãy sao lưu trước.</string>
-    <string name="settings_window_all">Từ đầu</string>
     <string name="update_diverged">Cùng số phiên bản nhưng khác bản dựng — thứ đang chạy không dựng từ bản phát hành này</string>
-    <string name="home_filter_clear">Hiện tất cả</string>
-    <string name="home_filter_remove">Ngừng chỉ hiện %1$s</string>
     <string name="home_history_loading">Đang lần về quá khứ…</string>
     <string name="home_history_more">Tải các commit cũ hơn</string>
     <string name="home_history_beginning">Nơi mọi thứ bắt đầu, %1$s</string>
-    <string name="home_scroll_top">Về đầu trang</string>
-    <string name="home_scroll_down">Màn hình tiếp theo</string>
     <string name="action_not_in_store">Không có trong kho</string>
     <string name="action_not_in_store_summary">Không thể kiểm tra bản cập nhật cho mô-đun này</string>
     <string name="action_update_to">Cập nhật lên %1$s</string>
@@ -318,7 +297,6 @@
         <item quantity="one">Không thể cập nhật %1$d mô-đun</item>
         <item quantity="other">Không thể cập nhật %1$d mô-đun</item>
     </plurals>
-    <string name="home_window_changed">Đang hiện hoạt động đã lưu cho khoảng mới — kéo để làm mới</string>
     <string name="home_history_window_end">Đó là tất cả trong khoảng này</string>
     <string name="update_same_number">Cùng số, bản dựng khác</string>
     <string name="modules_load_no_apk">Đã bật, nhưng framework không tìm thấy APK để nạp.</string>
@@ -410,7 +388,6 @@
     <string name="launcher_root_generic">trình quản lý root của bạn</string>
     <string name="launcher_prompt_title">Covector vẫn chưa có biểu tượng</string>
     <string name="launcher_prompt_body">Covector chạy bên trong một tiến trình khác thay vì được cài đặt, nên không có gì hiện ra trong trình khởi chạy và cũng không có cách quay lại rõ ràng. Hãy tạo cho nó một lối tắt trên màn hình chính, hoặc cài nó như một ứng dụng bình thường.</string>
-    <string name="launcher_prompt_never">Đừng hỏi lại</string>
     <string name="action_install_other_user">Cài cho người dùng khác</string>
     <string name="action_install_other_user_summary">Thêm mô-đun này vào hồ sơ chưa có nó, để có thể đặt phạm vi ở đó</string>
     <string name="action_install_other_user_summary_app">Thêm ứng dụng này vào một hồ sơ chưa có nó, để mô-đun trong hồ sơ đó có thể nhắm tới nó</string>

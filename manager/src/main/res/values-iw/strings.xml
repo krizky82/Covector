@@ -22,7 +22,6 @@
     <string name="status_inactive">לא הופעל</string>
     <string name="status_mismatched">אי-התאמת גרסאות</string>
     <string name="status_checking">בודק…</string>
-    <string name="status_open_details">פתיחת מצב המערכת</string>
 
     <string name="issue_sepolicy_title">מדיניות SELinux לא נטענה</string>
     <string name="issue_sepolicy_summary">חלק מהיכולות לא יעבדו. בדרך כלל זה אומר שמימוש ההרשאות לא החיל את כללי Covector.</string>
@@ -49,7 +48,6 @@
     <string name="info_not_injected">לא הוזרק</string>
     <string name="status_notification">התראת מצב</string>
     <string name="status_notification_summary">התראה קבועה שמראה ש-Covector פועל.</string>
-    <string name="home_quarter_title">פעילות אחרונה</string>
     <plurals name="home_commit_count">
         <item quantity="one">קומיט אחד</item>
         <item quantity="two">שני קומיטים</item>
@@ -62,10 +60,6 @@
         <item quantity="many">מ-%1$d אנשים</item>
         <item quantity="other">מ-%1$d אנשים</item>
     </plurals>
-    <string name="home_since">מאז %1$s</string>
-    <string name="home_no_activity">אין קומיטים בששת החודשים האחרונים.</string>
-    <string name="home_loading_activity">טוען פעילות אחרונה…</string>
-    <string name="home_offline">מוצגת פעילות שמורה — לא הייתה גישה ל-GitHub.</string>
     <string name="home_bumps">%1$d עדכוני תלויות</string>
     <string name="home_contribute">קחו חלק</string>
     <string name="home_test_canary">לנסות canary</string>
@@ -98,7 +92,6 @@
         <item quantity="other">%1$d ימי שקט</item>
     </plurals>
 
-    <string name="appearance_title">מראה</string>
     <string name="appearance_theme">ערכת נושא</string>
     <string name="appearance_theme_system">לפי המערכת</string>
     <string name="appearance_theme_light">בהיר</string>
@@ -106,8 +99,6 @@
     <string name="appearance_dynamic_color">צבעים מהרקע</string>
     <string name="appearance_amoled">שחור מלא בערכה כהה</string>
     <string name="appearance_amoled_summary">חוסך סוללה במסכי OLED.</string>
-    <string name="egg_two_more">עוד פעמיים…</string>
-    <string name="egg_one_more">עוד פעם אחת…</string>
 
     <string name="modules_empty">לא מותקנים מודולים.</string>
     <string name="modules_scan_failed">לא ניתן היה לקרוא את רשימת החבילות המותקנות, ולכן לא ידוע אילו מודולים יש במכשיר הזה. משכו כדי לנסות שוב.</string>
@@ -120,7 +111,6 @@
     <string name="modules_restore_done">שוחזרו %1$d מודולים, %2$d דולגו כי אינם מותקנים כאן.</string>
     <string name="modules_restore_failed">לא ניתן היה לקרוא את הגיבוי הזה.</string>
     <string name="modules_search_hint">חיפוש מודולים</string>
-    <string name="modules_clear_search">ניקוי החיפוש</string>
     <string name="modules_filter">סינון</string>
     <string name="modules_section_active">פועלים</string>
     <string name="modules_section_inactive">לא פועלים</string>
@@ -147,10 +137,7 @@
     <string name="ambience_none">דומם</string>
 
     <string name="settings_navigation">ניווט</string>
-    <string name="settings_floating_nav">ניווט צף</string>
-    <string name="settings_floating_nav_summary">מחליף את הסרגל בכדור קטן שאפשר לגרור לכל מקום. לחיצה ארוכה פורשת את המקטעים במניפה, והקשה משאירה אותם פתוחים.</string>
 
-    <string name="settings_activity">זרם הפעילות</string>
     <plurals name="settings_window_months">
         <item quantity="one">החודש האחרון</item>
         <item quantity="two">החודשיים האחרונים</item>
@@ -263,10 +250,7 @@
     <string name="canary_build">canary %1$d</string>
     <string name="canary_report_title">מצאתם משהו?</string>
     <string name="canary_report_body">גרסת canary שמתנהגת לא כשורה היא בדיוק הסיבה להריץ אותה — דיווח הוא מה שהופך אותה לתיקון. קחו את קובץ ה־ZIP מסוג Debug אם אתם מחפשים תקלה: הוא מתעד הרבה יותר, וזה בדיוק מה שדיווח צריך.</string>
-    <string name="home_contributors_by_commits">הכי הרבה קומיטים</string>
-    <string name="home_contributors_by_recent">העדכניים ביותר</string>
     <string name="scope_recommended_only">מה שהמודול מבקש</string>
-    <string name="home_resting">בהפסקה — פעילות שמורה. משכו כדי לרענן.</string>
     <string name="report_title">לפני שמדווחים</string>
     <string name="report_step_canary">נסו קודם את ה-canary האחרון</string>
     <string name="report_step_canary_body">ייתכן שזה כבר תוקן, וגרסת ניפוי שגיאות היא מה שהמתחזקים צריכים כדי לעזור לכם. הישארו על master — גרסאות מ-pull request אינן יציבות.</string>
@@ -315,15 +299,10 @@
     <string name="update_rollback">חזרה</string>
     <string name="update_reinstall">התקנה מחדש</string>
     <string name="update_rollback_warning">ישנה מזו שמותקנת. אם מסד הנתונים שלה ישן יותר, חזרה תאפס אילו מודולים פעילים ולמה הם מתחברים — גבו אותם קודם.</string>
-    <string name="settings_window_all">מההתחלה</string>
     <string name="update_diverged">אותו מספר גרסה, בנייה אחרת — מה שרץ לא נבנה מהמהדורה הזאת</string>
-    <string name="home_filter_clear">הצג הכול</string>
-    <string name="home_filter_remove">להפסיק להציג רק את %1$s</string>
     <string name="home_history_loading">מגיעים אחורה בזמן…</string>
     <string name="home_history_more">טעינת קומיטים ישנים יותר</string>
     <string name="home_history_beginning">כאן זה התחיל, %1$s</string>
-    <string name="home_scroll_top">חזרה למעלה</string>
-    <string name="home_scroll_down">המסך הבא</string>
     <string name="action_not_in_store">לא נמצא בחנות</string>
     <string name="action_not_in_store_summary">לא ניתן לבדוק עדכונים למודול הזה</string>
     <string name="action_update_to">עדכון ל-%1$s</string>
@@ -352,7 +331,6 @@
         <item quantity="one">לא ניתן היה לעדכן מודול %1$d</item>
         <item quantity="other">לא ניתן היה לעדכן %1$d מודולים</item>
     </plurals>
-    <string name="home_window_changed">מוצגת פעילות שמורה לטווח החדש — משכו לרענון</string>
     <string name="home_history_window_end">זה הכול בטווח הזה</string>
     <string name="update_same_number">אותו מספר, גרסה אחרת</string>
     <string name="modules_load_no_apk">מופעל, אבל המסגרת לא מצאה את קובץ ה-APK שלו לטעינה.</string>
@@ -447,7 +425,6 @@
     <string name="launcher_root_generic">מנהל ההרשאות שלכם</string>
     <string name="launcher_prompt_title">ל-Covector עדיין אין סמל</string>
     <string name="launcher_prompt_body">Covector פועל בתוך תהליך אחר במקום להיות מותקן, ולכן שום דבר לא מופיע במסך הבית ואין דרך ברורה לחזור אליו. תנו לו קיצור דרך במסך הבית, או התקינו אותו כאפליקציה רגילה.</string>
-    <string name="launcher_prompt_never">לא לשאול שוב</string>
     <string name="action_install_other_user">התקנה עבור משתמש אחר</string>
     <string name="action_install_other_user_summary">מוסיף את המודול הזה לפרופיל שאין לו אותו, כדי שאפשר יהיה להגדיר לו טווח שם</string>
     <string name="action_install_other_user_summary_app">מוסיף את האפליקציה הזאת לפרופיל שאין לו אותה, כדי שמודול באותו פרופיל יוכל להגיע אליה</string>

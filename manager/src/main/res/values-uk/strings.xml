@@ -18,7 +18,6 @@
     <string name="status_inactive">Не активовано</string>
     <string name="status_mismatched">Розбіжність версій</string>
     <string name="status_checking">Перевірка…</string>
-    <string name="status_open_details">Відкрити стан системи</string>
 
     <string name="issue_sepolicy_title">Політику SELinux не завантажено</string>
     <string name="issue_sepolicy_summary">Частина можливостей не працюватиме. Зазвичай це означає, що реалізація root не застосувала правила Covector.</string>
@@ -45,7 +44,6 @@
     <string name="info_not_injected">Не впроваджено</string>
     <string name="status_notification">Сповіщення про стан</string>
     <string name="status_notification_summary">Постійне сповіщення, яке показує, що Covector працює.</string>
-    <string name="home_quarter_title">Нещодавня активність</string>
     <plurals name="home_commit_count">
         <item quantity="one">%1$d коміт</item>
         <item quantity="few">%1$d коміти</item>
@@ -58,10 +56,6 @@
         <item quantity="many">від %1$d людей</item>
         <item quantity="other">від %1$d людей</item>
     </plurals>
-    <string name="home_since">від %1$s</string>
-    <string name="home_no_activity">За останні шість місяців комітів немає.</string>
-    <string name="home_loading_activity">Завантаження нещодавньої активності…</string>
-    <string name="home_offline">Показано збережену активність — GitHub недоступний.</string>
     <string name="home_bumps">%1$d оновлень залежностей</string>
     <string name="home_contribute">Долучитися</string>
     <string name="home_test_canary">Спробувати canary</string>
@@ -94,7 +88,6 @@
         <item quantity="other">%1$d дня тиші</item>
     </plurals>
 
-    <string name="appearance_title">Вигляд</string>
     <string name="appearance_theme">Тема</string>
     <string name="appearance_theme_system">Як у системі</string>
     <string name="appearance_theme_light">Світла</string>
@@ -102,8 +95,6 @@
     <string name="appearance_dynamic_color">Кольори зі шпалер</string>
     <string name="appearance_amoled">Чистий чорний у темній темі</string>
     <string name="appearance_amoled_summary">Заощаджує заряд на екранах OLED.</string>
-    <string name="egg_two_more">Ще два рази…</string>
-    <string name="egg_one_more">Ще раз…</string>
 
     <string name="modules_empty">Модулів не встановлено.</string>
     <string name="modules_scan_failed">Не вдалося прочитати перелік установлених пакетів, тож невідомо, які модулі є на цьому пристрої. Потягніть, щоб повторити.</string>
@@ -116,7 +107,6 @@
     <string name="modules_restore_done">Відновлено %1$d модулів, пропущено %2$d, яких тут немає.</string>
     <string name="modules_restore_failed">Не вдалося прочитати цю копію.</string>
     <string name="modules_search_hint">Пошук модулів</string>
-    <string name="modules_clear_search">Очистити пошук</string>
     <string name="modules_filter">Фільтр</string>
     <string name="modules_section_active">Працюють</string>
     <string name="modules_section_inactive">Не працюють</string>
@@ -143,10 +133,7 @@
     <string name="ambience_none">Нерухома</string>
 
     <string name="settings_navigation">Навігація</string>
-    <string name="settings_floating_nav">Плаваюча навігація</string>
-    <string name="settings_floating_nav_summary">Замінює панель навігації маленькою кулькою, яку можна перетягнути будь-куди. Утримуйте її, щоб розгорнути розділи віялом, або торкніться, щоб вони лишилися відкритими.</string>
 
-    <string name="settings_activity">Стрічка активності</string>
     <plurals name="settings_window_months">
         <item quantity="one">Останній %1$d місяць</item>
         <item quantity="few">Останні %1$d місяці</item>
@@ -259,10 +246,7 @@
     <string name="canary_build">canary %1$d</string>
     <string name="canary_report_title">Щось знайшли?</string>
     <string name="canary_report_body">Збій у canary — саме те, заради чого її й запускають: звіт перетворює його на виправлення. Якщо ви шукаєте помилку, беріть Debug-архів: він пише значно більше, і саме це потрібно для звіту.</string>
-    <string name="home_contributors_by_commits">Найбільше комітів</string>
-    <string name="home_contributors_by_recent">Найновіші</string>
     <string name="scope_recommended_only">Те, що просить модуль</string>
-    <string name="home_resting">Перепочинок — збережена активність. Потягніть, щоб оновити.</string>
     <string name="report_title">Перш ніж повідомляти</string>
     <string name="report_step_canary">Спершу спробуйте найновіший canary</string>
     <string name="report_step_canary_body">Можливо, це вже виправлено, а супровідникам для допомоги потрібна саме зневаджувальна збірка. Тримайтеся master — збірки з pull request нестабільні.</string>
@@ -311,15 +295,10 @@
     <string name="update_rollback">Відкотити</string>
     <string name="update_reinstall">Перевстановити</string>
     <string name="update_rollback_warning">Старіша за встановлену. Якщо база даних старіша, відкат скине, які модулі увімкнені та що вони перехоплюють — спершу зробіть копію.</string>
-    <string name="settings_window_all">Від початку</string>
     <string name="update_diverged">Той самий номер версії, але інша збірка — запущене зібрано не з цього випуску</string>
-    <string name="home_filter_clear">Показати всі</string>
-    <string name="home_filter_remove">Більше не показувати лише %1$s</string>
     <string name="home_history_loading">Сягаємо далі в минуле…</string>
     <string name="home_history_more">Завантажити давніші коміти</string>
     <string name="home_history_beginning">Тут усе почалося, %1$s</string>
-    <string name="home_scroll_top">Догори</string>
-    <string name="home_scroll_down">Наступний екран</string>
     <string name="action_not_in_store">Немає у сховищі</string>
     <string name="action_not_in_store_summary">Оновлення цього модуля перевірити не можна</string>
     <string name="action_update_to">Оновити до %1$s</string>
@@ -354,7 +333,6 @@
         <item quantity="many">Не вдалося оновити %1$d модулів</item>
         <item quantity="other">Не вдалося оновити %1$d модулів</item>
     </plurals>
-    <string name="home_window_changed">Показано збережену активність за новий період — потягніть, щоб оновити</string>
     <string name="home_history_window_end">Це все за цей період</string>
     <string name="update_same_number">Той самий номер, інша збірка</string>
     <string name="modules_load_no_apk">Увімкнено, але фреймворк не знайшов його APK для завантаження.</string>
@@ -463,7 +441,6 @@
     <string name="launcher_root_generic">вашому root-менеджері</string>
     <string name="launcher_prompt_title">У Covector ще немає значка</string>
     <string name="launcher_prompt_body">Covector працює всередині чужого процесу, а не встановлений, тому в лаунчері нічого не з\'являється і очевидного шляху назад немає. Додайте ярлик на головний екран або встановіть Covector як звичайний застосунок.</string>
-    <string name="launcher_prompt_never">Більше не питати</string>
     <string name="action_install_other_user">Встановити для іншого користувача</string>
     <string name="action_install_other_user_summary">Додає модуль до профілю, де його немає, щоб задати там його область дії</string>
     <string name="action_install_other_user_summary_app">Додає цей застосунок до профілю, який його не має, щоб модуль у тому профілі міг до нього дістатися</string>

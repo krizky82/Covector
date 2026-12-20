@@ -22,7 +22,6 @@
     <string name="status_inactive">Belum diaktifkan</string>
     <string name="status_mismatched">Versi tidak cocok</string>
     <string name="status_checking">Memeriksa…</string>
-    <string name="status_open_details">Buka status sistem</string>
 
     <string name="issue_sepolicy_title">Kebijakan SELinux tidak dimuat</string>
     <string name="issue_sepolicy_summary">Sebagian fitur tidak akan bekerja. Biasanya ini berarti implementasi root tidak menerapkan aturan kebijakan Covector.</string>
@@ -49,17 +48,12 @@
     <string name="info_not_injected">Tidak terinjeksi</string>
     <string name="status_notification">Notifikasi status</string>
     <string name="status_notification_summary">Notifikasi permanen yang menandakan Covector sedang berjalan.</string>
-    <string name="home_quarter_title">Aktivitas terbaru</string>
     <plurals name="home_commit_count">
         <item quantity="other">%1$d commit</item>
     </plurals>
     <plurals name="home_people_count">
         <item quantity="other">oleh %1$d orang</item>
     </plurals>
-    <string name="home_since">sejak %1$s</string>
-    <string name="home_no_activity">Tidak ada commit dalam enam bulan terakhir.</string>
-    <string name="home_loading_activity">Memuat aktivitas terbaru…</string>
-    <string name="home_offline">Menampilkan aktivitas tersimpan — GitHub tidak dapat dihubungi.</string>
     <string name="home_bumps">%1$d pembaruan dependensi</string>
     <string name="home_contribute">Ikut serta</string>
     <string name="home_test_canary">Coba canary</string>
@@ -83,7 +77,6 @@
         <item quantity="other">%1$d hari sepi</item>
     </plurals>
 
-    <string name="appearance_title">Tampilan</string>
     <string name="appearance_theme">Tema</string>
     <string name="appearance_theme_system">Ikuti sistem</string>
     <string name="appearance_theme_light">Terang</string>
@@ -91,8 +84,6 @@
     <string name="appearance_dynamic_color">Warna dari wallpaper</string>
     <string name="appearance_amoled">Hitam pekat di tema gelap</string>
     <string name="appearance_amoled_summary">Menghemat daya di layar OLED.</string>
-    <string name="egg_two_more">Dua kali lagi…</string>
-    <string name="egg_one_more">Sekali lagi…</string>
 
     <string name="modules_empty">Belum ada modul terpasang.</string>
     <string name="modules_scan_failed">Daftar paket terpasang tidak dapat dibaca, jadi tidak diketahui modul apa saja yang ada di perangkat ini. Tarik untuk mencoba lagi.</string>
@@ -105,7 +96,6 @@
     <string name="modules_restore_done">%1$d modul dipulihkan, %2$d dilewati karena tidak terpasang di sini.</string>
     <string name="modules_restore_failed">Cadangan itu tidak bisa dibaca.</string>
     <string name="modules_search_hint">Cari modul</string>
-    <string name="modules_clear_search">Hapus pencarian</string>
     <string name="modules_filter">Saring</string>
     <string name="modules_section_active">Berjalan</string>
     <string name="modules_section_inactive">Tidak berjalan</string>
@@ -132,10 +122,7 @@
     <string name="ambience_none">Diam</string>
 
     <string name="settings_navigation">Navigasi</string>
-    <string name="settings_floating_nav">Navigasi mengambang</string>
-    <string name="settings_floating_nav_summary">Mengganti bilah dengan bola kecil yang bisa diseret ke mana saja. Tahan untuk mengembangkan panel, atau ketuk agar panel tetap terbuka.</string>
 
-    <string name="settings_activity">Umpan aktivitas</string>
     <plurals name="settings_window_months">
         <item quantity="other">%1$d bulan terakhir</item>
     </plurals>
@@ -233,10 +220,7 @@
     <string name="canary_build">canary %1$d</string>
     <string name="canary_report_title">Menemukan sesuatu?</string>
     <string name="canary_report_body">Canary yang bermasalah justru itulah gunanya dijalankan — laporanlah yang mengubahnya menjadi perbaikan. Ambil ZIP Debug jika Anda sedang memburu bug: log-nya jauh lebih banyak, dan itulah yang dibutuhkan sebuah laporan.</string>
-    <string name="home_contributors_by_commits">Commit terbanyak</string>
-    <string name="home_contributors_by_recent">Paling baru</string>
     <string name="scope_recommended_only">Yang diminta modul</string>
-    <string name="home_resting">Sedang istirahat — aktivitas tersimpan. Tarik untuk menyegarkan.</string>
     <string name="report_title">Sebelum melapor</string>
     <string name="report_step_canary">Coba dulu canary terbaru</string>
     <string name="report_step_canary_body">Mungkin sudah diperbaiki, dan build debug adalah yang dibutuhkan pemelihara untuk membantu Anda. Tetap di master — build dari pull request tidak stabil.</string>
@@ -285,15 +269,10 @@
     <string name="update_rollback">Kembali</string>
     <string name="update_reinstall">Pasang ulang</string>
     <string name="update_rollback_warning">Lebih lama dari yang terpasang. Jika basis datanya lebih lama, kembali akan mereset modul mana yang aktif dan apa yang di-hook — cadangkan dulu.</string>
-    <string name="settings_window_all">Sejak awal</string>
     <string name="update_diverged">Nomor versi sama, build berbeda — yang berjalan tidak dibangun dari rilis ini</string>
-    <string name="home_filter_clear">Tampilkan semua</string>
-    <string name="home_filter_remove">Berhenti menampilkan hanya %1$s</string>
     <string name="home_history_loading">Menelusuri lebih jauh ke belakang…</string>
     <string name="home_history_more">Muat commit sebelumnya</string>
     <string name="home_history_beginning">Awal mulanya, %1$s</string>
-    <string name="home_scroll_top">Kembali ke atas</string>
-    <string name="home_scroll_down">Layar berikutnya</string>
     <string name="action_not_in_store">Tidak ada di toko</string>
     <string name="action_not_in_store_summary">Pembaruan modul ini tidak dapat diperiksa</string>
     <string name="action_update_to">Perbarui ke %1$s</string>
@@ -322,7 +301,6 @@
         <item quantity="one">%1$d modul gagal diperbarui</item>
         <item quantity="other">%1$d modul gagal diperbarui</item>
     </plurals>
-    <string name="home_window_changed">Menampilkan aktivitas tersimpan untuk rentang baru — tarik untuk menyegarkan</string>
     <string name="home_history_window_end">Itu semua dalam rentang ini</string>
     <string name="update_same_number">Nomor sama, build lain</string>
     <string name="modules_load_no_apk">Aktif, tetapi framework tidak menemukan APK-nya untuk dimuat.</string>
@@ -414,7 +392,6 @@
     <string name="launcher_root_generic">pengelola root Anda</string>
     <string name="launcher_prompt_title">Covector belum punya ikon</string>
     <string name="launcher_prompt_body">Covector berjalan di dalam proses lain alih-alih dipasang, jadi tidak ada yang muncul di launcher Anda dan tidak ada jalan kembali yang jelas. Beri dia pintasan di layar utama, atau pasang sebagai aplikasi biasa.</string>
-    <string name="launcher_prompt_never">Jangan tanya lagi</string>
     <string name="action_install_other_user">Pasang untuk pengguna lain</string>
     <string name="action_install_other_user_summary">Menambahkan modul ini ke profil yang belum memilikinya, agar cakupannya bisa diatur di sana</string>
     <string name="action_install_other_user_summary_app">Menambahkan aplikasi ini ke profil yang belum memilikinya, agar modul di profil itu bisa menjangkaunya</string>

@@ -18,7 +18,6 @@
     <string name="status_inactive">未啟用</string>
     <string name="status_mismatched">版本不符</string>
     <string name="status_checking">正在檢查…</string>
-    <string name="status_open_details">檢視系統狀態</string>
 
     <string name="issue_sepolicy_title">SELinux 政策未載入</string>
     <string name="issue_sepolicy_summary">部分功能將無法運作。這通常代表 Root 方案沒有套用 Covector 的政策規則。</string>
@@ -45,17 +44,12 @@
     <string name="info_not_injected">未注入</string>
     <string name="status_notification">狀態通知</string>
     <string name="status_notification_summary">一則常駐通知，用於顯示 Covector 正在執行。</string>
-    <string name="home_quarter_title">近期動態</string>
     <plurals name="home_commit_count">
         <item quantity="other">%1$d 次提交</item>
     </plurals>
     <plurals name="home_people_count">
         <item quantity="other">來自 %1$d 位貢獻者</item>
     </plurals>
-    <string name="home_since">自 %1$s 起</string>
-    <string name="home_no_activity">最近六個月沒有提交。</string>
-    <string name="home_loading_activity">正在載入近期動態…</string>
-    <string name="home_offline">正在顯示已儲存的動態——無法連線 GitHub。</string>
     <string name="home_bumps">%1$d 次相依套件更新</string>
     <string name="home_contribute">一起參與</string>
     <string name="home_test_canary">試用 Canary</string>
@@ -79,7 +73,6 @@
         <item quantity="other">靜默 %1$d 天</item>
     </plurals>
 
-    <string name="appearance_title">外觀</string>
     <string name="appearance_theme">主題</string>
     <string name="appearance_theme_system">跟隨系統</string>
     <string name="appearance_theme_light">淺色</string>
@@ -87,8 +80,6 @@
     <string name="appearance_dynamic_color">取色自桌布</string>
     <string name="appearance_amoled">深色模式使用純黑</string>
     <string name="appearance_amoled_summary">在 OLED 螢幕上更省電。</string>
-    <string name="egg_two_more">還差兩次…</string>
-    <string name="egg_one_more">還差一次…</string>
 
     <string name="modules_empty">尚未安裝任何模組。</string>
     <string name="modules_scan_failed">無法讀取已安裝的套件清單，因此無從得知本裝置有哪些模組。下拉即可重試。</string>
@@ -101,7 +92,6 @@
     <string name="modules_restore_done">已還原 %1$d 個模組，略過 %2$d 個本機未安裝的模組。</string>
     <string name="modules_restore_failed">無法讀取該備份檔案。</string>
     <string name="modules_search_hint">搜尋模組</string>
-    <string name="modules_clear_search">清除搜尋</string>
     <string name="modules_filter">篩選</string>
     <string name="modules_section_active">執行中</string>
     <string name="modules_section_inactive">未執行</string>
@@ -128,10 +118,7 @@
     <string name="ambience_none">靜止</string>
 
     <string name="settings_navigation">導覽</string>
-    <string name="settings_floating_nav">懸浮導覽</string>
-    <string name="settings_floating_nav_summary">用一顆可以拖到任意位置的小球取代導覽列。按住小球會將面板呈扇形展開，輕觸則讓它們保持展開。</string>
 
-    <string name="settings_activity">動態</string>
     <plurals name="settings_window_months">
         <item quantity="other">最近 %1$d 個月</item>
     </plurals>
@@ -229,10 +216,7 @@
     <string name="canary_build">canary %1$d</string>
     <string name="canary_report_title">發現問題了嗎？</string>
     <string name="canary_report_body">Canary 出問題正是執行它的意義所在——是回報讓它變成修正。如果你正在追查缺陷，請選擇 Debug 壓縮檔：它記錄的資訊多得多，也正是回報所需要的。</string>
-    <string name="home_contributors_by_commits">提交最多</string>
-    <string name="home_contributors_by_recent">最近提交</string>
     <string name="scope_recommended_only">模組要求的應用程式</string>
-    <string name="home_resting">暫歇中——顯示已儲存的動態。下拉即可重新整理。</string>
     <string name="report_title">回報之前</string>
     <string name="report_step_canary">先試試最新的 Canary 版本</string>
     <string name="report_step_canary_body">問題可能已經修正，而且維護者需要 Debug 版本才能協助你。請使用 master 分支的建置——來自 Pull Request 的建置並不穩定。</string>
@@ -282,15 +266,10 @@
     <string name="update_rollback">回退</string>
     <string name="update_reinstall">重新安裝</string>
     <string name="update_rollback_warning">比目前版本更舊。若其資料庫版本較低，回退會重設模組的啟用狀態與作用範圍——請先備份模組。</string>
-    <string name="settings_window_all">從專案之初</string>
     <string name="update_diverged">版本號相同，但並非同一組建——目前執行的並非由此發行版編譯</string>
-    <string name="home_filter_clear">顯示全部</string>
-    <string name="home_filter_remove">不再僅顯示 %1$s</string>
     <string name="home_history_loading">正在追溯更早的紀錄…</string>
     <string name="home_history_more">載入更早的提交</string>
     <string name="home_history_beginning">一切始於 %1$s</string>
-    <string name="home_scroll_top">回到頂部</string>
-    <string name="home_scroll_down">下一畫面</string>
     <string name="action_not_in_store">不在倉庫中</string>
     <string name="action_not_in_store_summary">無法檢查此模組的更新</string>
     <string name="action_update_to">更新到 %1$s</string>
@@ -319,7 +298,6 @@
         <item quantity="one">%1$d 個模組更新失敗</item>
         <item quantity="other">%1$d 個模組更新失敗</item>
     </plurals>
-    <string name="home_window_changed">顯示新時間範圍的快取動態 — 下拉重新整理</string>
     <string name="home_history_window_end">這就是此時間範圍內的全部</string>
     <string name="update_same_number">編號相同，建置不同</string>
     <string name="modules_load_no_apk">已啟用，但框架找不到可載入的 APK。</string>
@@ -411,7 +389,6 @@
     <string name="launcher_root_generic">你的 root 管理員</string>
     <string name="launcher_prompt_title">Covector 還沒有圖示</string>
     <string name="launcher_prompt_body">Covector 執行在別的程序裡，而不是被安裝到系統中，所以啟動器上看不到它，也沒有明顯的途徑再開啟它。給它一個主畫面捷徑，或者把它安裝成一般的應用程式。</string>
-    <string name="launcher_prompt_never">不再詢問</string>
     <string name="action_install_other_user">為其他使用者安裝</string>
     <string name="action_install_other_user_summary">把此模組加入尚未安裝它的使用者空間，以便在那裡設定作用域</string>
     <string name="action_install_other_user_summary_app">將此應用程式加入尚未擁有它的設定檔，使該設定檔中的模組可以作用於它</string>

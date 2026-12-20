@@ -18,7 +18,6 @@
     <string name="status_inactive">有効化されていません</string>
     <string name="status_mismatched">バージョンが一致しません</string>
     <string name="status_checking">確認しています…</string>
-    <string name="status_open_details">システムの状態を表示</string>
 
     <string name="issue_sepolicy_title">SELinux ポリシーが読み込まれていません</string>
     <string name="issue_sepolicy_summary">一部の機能が動作しません。通常は、root 実装によって Covector のポリシールールが適用されなかったことが原因です。</string>
@@ -45,17 +44,12 @@
     <string name="info_not_injected">注入されていません</string>
     <string name="status_notification">ステータス通知</string>
     <string name="status_notification_summary">Covector が実行中であることを示す常時表示の通知です。</string>
-    <string name="home_quarter_title">最近のアクティビティ</string>
     <plurals name="home_commit_count">
         <item quantity="other">コミット数: %1$d</item>
     </plurals>
     <plurals name="home_people_count">
         <item quantity="other">人数: %1$d</item>
     </plurals>
-    <string name="home_since">%1$s 以降</string>
-    <string name="home_no_activity">過去 6 ヶ月間、コミットはありません。</string>
-    <string name="home_loading_activity">最近のアクティビティを読み込んでいます…</string>
-    <string name="home_offline">保存されたアクティビティを表示しています — GitHub に接続できませんでした。</string>
     <string name="home_bumps">依存関係の更新: %1$d 件</string>
     <string name="home_contribute">参加</string>
     <string name="home_test_canary">Canary を試す</string>
@@ -79,7 +73,6 @@
         <item quantity="other">アクティビティなし: %1$d 日間</item>
     </plurals>
 
-    <string name="appearance_title">外観</string>
     <string name="appearance_theme">テーマ</string>
     <string name="appearance_theme_system">システムの設定に従う</string>
     <string name="appearance_theme_light">ライト</string>
@@ -87,8 +80,6 @@
     <string name="appearance_dynamic_color">壁紙から配色</string>
     <string name="appearance_amoled">ダークテーマでピュアブラックを使用</string>
     <string name="appearance_amoled_summary">OLED 画面での消費電力を抑えます。</string>
-    <string name="egg_two_more">あと 2 回…</string>
-    <string name="egg_one_more">あと 1 回…</string>
 
     <string name="modules_empty">モジュールがインストールされていません。</string>
     <string name="modules_scan_failed">インストール済みパッケージの一覧を取得できなかったため、この端末にどのモジュールがあるか分かりません。下にスワイプすると再試行します。</string>
@@ -101,7 +92,6 @@
     <string name="modules_restore_done">%1$d 個のモジュールを復元しました。このデバイスにはインストールされていない %2$d 個のモジュールはスキップされました。</string>
     <string name="modules_restore_failed">そのバックアップを読み込めませんでした。</string>
     <string name="modules_search_hint">モジュールを検索</string>
-    <string name="modules_clear_search">検索を消去</string>
     <string name="modules_filter">フィルター</string>
     <string name="modules_section_active">動作中</string>
     <string name="modules_section_inactive">停止中</string>
@@ -128,10 +118,7 @@
     <string name="ambience_none">静止</string>
 
     <string name="settings_navigation">ナビゲーション</string>
-    <string name="settings_floating_nav">フローティングナビゲーション</string>
-    <string name="settings_floating_nav_summary">バーの代わりに、どこへでもドラッグできる小さなボールを表示します。長押しするとパネルが扇状に開き、タップすると開いたままの状態になります。</string>
 
-    <string name="settings_activity">活動フィード</string>
     <plurals name="settings_window_months">
         <item quantity="other">直近 %1$d か月</item>
     </plurals>
@@ -229,10 +216,7 @@
     <string name="canary_build">Canary %1$d</string>
     <string name="canary_report_title">何か見つけましたか？</string>
     <string name="canary_report_body">Canary 版を運用する最大の意義は、あえて不具合を起こさせることにあります。報告があって初めて、それが修正へとつながるのです。バグを追跡する際はデバッグの ZIP を使用してください。詳細なログが記録されるため、報告に必要な情報が得られます。</string>
-    <string name="home_contributors_by_commits">コミット数順</string>
-    <string name="home_contributors_by_recent">最近の順</string>
     <string name="scope_recommended_only">モジュールが要求したもの</string>
-    <string name="home_resting">お休み中 — 保存されたアクティビティを表示しています。下にスワイプすると更新します。</string>
     <string name="report_title">報告する前に</string>
     <string name="report_step_canary">まず最新の Canary を試す</string>
     <string name="report_step_canary_body">すでに修正されている可能性があり、メンテナが問題を調査や支援をするにはデバッグビルドが必要です。master ブランチを使い続けてください (プルリクエストのビルドは不安定なため)。</string>
@@ -281,15 +265,10 @@
     <string name="update_rollback">戻す</string>
     <string name="update_reinstall">再インストール</string>
     <string name="update_rollback_warning">現在お使いのものより古いバージョンです。古いデータベースを使用する場合、ロールバックを行うと有効になっているモジュールやそれらがフックしている設定がリセットされます。そのため、事前にモジュールのバックアップを取ってください。</string>
-    <string name="settings_window_all">最初から</string>
     <string name="update_diverged">バージョン番号は同じですが、ビルドが異なります。現在実行中のものは、このリリースからビルドされたものではありません。</string>
-    <string name="home_filter_clear">すべて表示</string>
-    <string name="home_filter_remove">%1$s のみ表示するのを解除</string>
     <string name="home_history_loading">さらに過去へ…</string>
     <string name="home_history_more">以前のコミットを読み込む</string>
     <string name="home_history_beginning">履歴の開始: %1$s</string>
-    <string name="home_scroll_top">先頭に戻る</string>
-    <string name="home_scroll_down">次の画面へ</string>
     <string name="action_not_in_store">リポジトリにはありません</string>
     <string name="action_not_in_store_summary">このモジュールの更新を確認できません</string>
     <string name="action_update_to">%1$s に更新</string>
@@ -315,7 +294,6 @@
     <plurals name="modules_update_failed">
         <item quantity="other">%1$d 個のモジュールを更新できませんでした</item>
     </plurals>
-    <string name="home_window_changed">新しい期間の保存されたアクティビティを表示しています — 引っ張って更新</string>
     <string name="home_history_window_end">この期間の履歴は以上です</string>
     <string name="update_same_number">同じ番号、別のビルド</string>
     <string name="modules_load_no_apk">有効になっていますが、フレームワークは読み込む APK を見つけられませんでした。</string>
@@ -400,7 +378,6 @@
     <string name="launcher_root_generic">root マネージャー</string>
     <string name="launcher_prompt_title">Covector のアイコンはまだありません</string>
     <string name="launcher_prompt_body">Covector はインストールされるのではなく、別のプロセス内で実行されるため、ランチャーには何も表示されず、Covector に戻ってくる手段もありません。ホーム画面にショートカットを作成するか、通常のアプリとしてインストールしてください。</string>
-    <string name="launcher_prompt_never">今後表示しない</string>
     <string name="action_install_other_user">他のユーザーにインストール</string>
     <string name="action_install_other_user_summary">このモジュールを持っていないプロファイルに追加し、そこでスコープを設定できるようにします</string>
     <string name="action_install_other_user_summary_app">このアプリを、持っていないプロファイルに追加します。そのプロファイルのモジュールが対象にできるようになります</string>

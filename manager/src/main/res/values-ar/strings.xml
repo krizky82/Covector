@@ -18,7 +18,6 @@
     <string name="status_inactive">غير مُفعَّل</string>
     <string name="status_mismatched">عدم تطابق الإصدار</string>
     <string name="status_checking">جارٍ الفحص…</string>
-    <string name="status_open_details">فتح حالة النظام</string>
 
     <string name="issue_sepolicy_title">لم تُحمَّل سياسة SELinux</string>
     <string name="issue_sepolicy_summary">لن تعمل بعض الميزات. يعني هذا عادةً أن تطبيق الروت لم يطبّق قواعد Covector.</string>
@@ -45,7 +44,6 @@
     <string name="info_not_injected">غير محقون</string>
     <string name="status_notification">إشعار الحالة</string>
     <string name="status_notification_summary">إشعار دائم يبيّن أن Covector يعمل.</string>
-    <string name="home_quarter_title">النشاط الأخير</string>
     <plurals name="home_commit_count">
         <item quantity="zero">لا إيداعات</item>
         <item quantity="one">إيداع واحد</item>
@@ -62,10 +60,6 @@
         <item quantity="many">من %1$d شخصًا</item>
         <item quantity="other">من %1$d شخص</item>
     </plurals>
-    <string name="home_since">منذ %1$s</string>
-    <string name="home_no_activity">لا إيداعات في الأشهر الستة الأخيرة.</string>
-    <string name="home_loading_activity">جارٍ تحميل النشاط الأخير…</string>
-    <string name="home_offline">يُعرض النشاط المحفوظ — تعذّر الوصول إلى GitHub.</string>
     <string name="home_bumps">%1$d تحديثات للاعتماديات</string>
     <string name="home_contribute">شارِك</string>
     <string name="home_test_canary">جرّب Canary</string>
@@ -104,7 +98,6 @@
         <item quantity="other">%1$d يوم هدوء</item>
     </plurals>
 
-    <string name="appearance_title">المظهر</string>
     <string name="appearance_theme">السمة</string>
     <string name="appearance_theme_system">حسب النظام</string>
     <string name="appearance_theme_light">فاتحة</string>
@@ -112,8 +105,6 @@
     <string name="appearance_dynamic_color">ألوان من الخلفية</string>
     <string name="appearance_amoled">أسود خالص في السمة الداكنة</string>
     <string name="appearance_amoled_summary">يوفّر الطاقة على شاشات OLED.</string>
-    <string name="egg_two_more">مرتان أخريان…</string>
-    <string name="egg_one_more">مرة أخرى…</string>
 
     <string name="modules_empty">لا وحدات مثبّتة.</string>
     <string name="modules_scan_failed">تعذّرت قراءة قائمة الحِزم المثبّتة، فلا يُعرف ما الوحدات الموجودة على هذا الجهاز. اسحب للمحاولة مرة أخرى.</string>
@@ -126,7 +117,6 @@
     <string name="modules_restore_done">استُعيدت %1$d وحدة، وتُخطّيت %2$d غير مثبّتة هنا.</string>
     <string name="modules_restore_failed">تعذّرت قراءة تلك النسخة الاحتياطية.</string>
     <string name="modules_search_hint">ابحث في الوحدات</string>
-    <string name="modules_clear_search">مسح البحث</string>
     <string name="modules_filter">تصفية</string>
     <string name="modules_section_active">تعمل</string>
     <string name="modules_section_inactive">لا تعمل</string>
@@ -153,10 +143,7 @@
     <string name="ambience_none">ساكن</string>
 
     <string name="settings_navigation">التنقّل</string>
-    <string name="settings_floating_nav">تنقّل عائم</string>
-    <string name="settings_floating_nav_summary">يستعيض عن الشريط بكرة صغيرة يمكن سحبها إلى أي مكان. المس مطوّلًا لنشر الأقسام، أو انقر لإبقائها مفتوحة.</string>
 
-    <string name="settings_activity">تدفّق النشاط</string>
     <plurals name="settings_window_months">
         <item quantity="zero">بلا أشهر</item>
         <item quantity="one">آخر شهر</item>
@@ -279,10 +266,7 @@
     <string name="canary_build">canary %1$d</string>
     <string name="canary_report_title">هل وجدت شيئًا؟</string>
     <string name="canary_report_body">سوء تصرّف نسخة canary هو تحديدًا سبب تشغيلها — والتبليغ هو ما يحوّله إلى إصلاح. خذ ملف ZIP من نوع Debug إن كنت تتعقّب علة: فهو يسجّل أكثر بكثير، وهو ما يحتاجه أي تبليغ.</string>
-    <string name="home_contributors_by_commits">الأكثر إيداعًا</string>
-    <string name="home_contributors_by_recent">الأحدث</string>
     <string name="scope_recommended_only">ما تطلبه الوحدة</string>
-    <string name="home_resting">استراحة — نشاط محفوظ. اسحب للتحديث.</string>
     <string name="report_title">قبل أن تُبلِغ</string>
     <string name="report_step_canary">جرّب أحدث canary أولًا</string>
     <string name="report_step_canary_body">قد تكون المشكلة قد أُصلحت، وإصدار التنقيح هو ما يحتاجه المشرفون لمساعدتك. ابقَ على master — إصدارات طلبات السحب غير مستقرة.</string>
@@ -331,15 +315,10 @@
     <string name="update_rollback">الرجوع</string>
     <string name="update_reinstall">إعادة التثبيت</string>
     <string name="update_rollback_warning">أقدم من المثبَّت. إن كانت قاعدة بياناته أقدم، فالرجوع يعيد ضبط الوحدات المفعّلة ونطاقاتها — انسخ وحداتك احتياطيًا أولًا.</string>
-    <string name="settings_window_all">منذ البداية</string>
     <string name="update_diverged">رقم الإصدار نفسه لكن البناء مختلف — ما يعمل الآن لم يُبنَ من هذا الإصدار</string>
-    <string name="home_filter_clear">عرض الكل</string>
-    <string name="home_filter_remove">إيقاف العرض المقتصر على %1$s</string>
     <string name="home_history_loading">الرجوع إلى ما هو أقدم…</string>
     <string name="home_history_more">تحميل الإيداعات الأقدم</string>
     <string name="home_history_beginning">حيث بدأ كل شيء، %1$s</string>
-    <string name="home_scroll_top">العودة إلى الأعلى</string>
-    <string name="home_scroll_down">الشاشة التالية</string>
     <string name="action_not_in_store">غير موجود في المتجر</string>
     <string name="action_not_in_store_summary">لا يمكن التحقق من تحديثات هذه الوحدة</string>
     <string name="action_update_to">التحديث إلى %1$s</string>
@@ -368,7 +347,6 @@
         <item quantity="one">تعذّر تحديث وحدة %1$d</item>
         <item quantity="other">تعذّر تحديث %1$d وحدات</item>
     </plurals>
-    <string name="home_window_changed">يتم عرض النشاط المحفوظ للنطاق الجديد — اسحب للتحديث</string>
     <string name="home_history_window_end">هذا كل ما في هذا النطاق</string>
     <string name="update_same_number">الرقم نفسه، إصدار آخر</string>
     <string name="modules_load_no_apk">مفعّلة، لكن لم يعثر الإطار على حزمة APK لتحميلها.</string>
@@ -465,7 +443,6 @@
     <string name="launcher_root_generic">مدير الروت لديك</string>
     <string name="launcher_prompt_title">ليس لـ Covector أيقونة بعد</string>
     <string name="launcher_prompt_body">يعمل Covector داخل عملية أخرى بدل أن يكون مثبَّتًا، فلا يظهر شيء في المشغّل ولا توجد طريقة واضحة للعودة إليه. امنحه اختصارًا على الشاشة الرئيسية، أو ثبِّته كتطبيق عادي.</string>
-    <string name="launcher_prompt_never">عدم السؤال مجددًا</string>
     <string name="action_install_other_user">تثبيت لمستخدم آخر</string>
     <string name="action_install_other_user_summary">يضيف هذه الوحدة إلى ملف تعريف لا يملكها، ليتسنّى تحديد نطاقها هناك</string>
     <string name="action_install_other_user_summary_app">يضيف هذا التطبيق إلى ملف تعريف لا يملكه، لتتمكن وحدة في ذلك الملف من الوصول إليه</string>

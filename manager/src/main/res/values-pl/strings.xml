@@ -29,7 +29,6 @@
     <!-- The framework is running but speaks a different generation of the manager interface. -->
     <string name="status_mismatched">Niezgodność wersji</string>
     <string name="status_checking">Sprawdzanie…</string>
-    <string name="status_open_details">Otwórz stan systemu</string>
     <!-- Degraded causes, in the priority order the daemon reports them -->
     <string name="issue_sepolicy_title">Zasady SELinux nie zostały załadowane</string>
     <string name="issue_sepolicy_summary">Niektóre funkcje nie będą działać. Zwykle oznacza to, że implementacja roota nie zastosowała reguł Covectora</string>
@@ -89,7 +88,6 @@
     <string name="force_launcher_icons">Nie pozwalaj aplikacjom ukrywać ikon w launcherze</string>
     <string name="force_launcher_icons_summary">Od Androida 10 aplikacja, która ukrywa własną ikonę launchera, otrzymuje z powrotem jedną ikonę, która otwiera stronę informacji o aplikacji. Wyłącz to, aby pozostała ukryta — launcher może się nie zaktualizować do czasu restartu. Nie dotyczy to aplikacji, które nigdy nie miały ikony launchera, w tym większość modułów.</string>
     <!-- Home: the community feed -->
-    <string name="home_quarter_title">Ostatnia aktywność</string>
     <!-- Example: "7 commits by 4 people" -->
     <plurals name="home_commit_count">
         <item quantity="one">%1$d zatwierdzenie</item>
@@ -103,19 +101,10 @@
         <item quantity="many">od %1$d osób</item>
         <item quantity="other">od %1$d osób</item>
     </plurals>
-    <string name="home_since">od %1$s</string>
-    <string name="home_filter_clear">Pokaż wszystko</string>
-    <string name="home_filter_remove">Przestań pokazywać tylko %1$s</string>
-    <string name="home_scroll_top">Wróć na górę</string>
-    <string name="home_scroll_down">Następny ekran</string>
     <string name="home_history_loading">Sięgamy dalej wstecz…</string>
     <string name="home_history_more">Załaduj wcześniejsze zatwierdzenia</string>
     <string name="home_history_window_end">To wszystko w tym zakresie</string>
     <string name="home_history_beginning">Tu się zaczęło, %1$s</string>
-    <string name="home_no_activity">Brak zatwierdzeń w ostatnich sześciu miesiącach.</string>
-    <string name="home_loading_activity">Ładowanie ostatniej aktywności…</string>
-    <string name="home_window_changed">Wyświetlana jest zapisana aktywność dla nowego zakresu — pociągnij, aby odświeżyć</string>
-    <string name="home_offline">Wyświetlana jest zapisana aktywność — nie można nawiązać połączenia z GitHubem.</string>
     <string name="home_bumps">%1$d aktualizacji zależności</string>
     <string name="home_contribute">Weź udział</string>
     <string name="home_test_canary">Wypróbuj Canary</string>
@@ -147,7 +136,6 @@
         <item quantity="other">%1$d dni ciszy</item>
     </plurals>
     <!-- Home appearance sheet. Settings live beside what they change, not in one heap. -->
-    <string name="appearance_title">Wygląd</string>
     <string name="appearance_theme">Motyw</string>
     <string name="appearance_theme_system">Zgodny z systemem</string>
     <string name="appearance_theme_light">Jasny</string>
@@ -155,8 +143,6 @@
     <string name="appearance_dynamic_color">Kolory tapety</string>
     <string name="appearance_amoled">Prawdziwy czarny w trybie ciemnym</string>
     <string name="appearance_amoled_summary">Oszczędza energię na ekranach OLED.</string>
-    <string name="egg_two_more">Jeszcze dwa razy…</string>
-    <string name="egg_one_more">Jeszcze raz…</string>
     <!-- Modules -->
     <string name="modules_empty">Nie zainstalowano żadnych modułów.</string>
     <string name="modules_scan_failed">Nie udało się odczytać listy zainstalowanych pakietów, więc nie wiadomo, jakie moduły ma to urządzenie. Pociągnij, aby spróbować ponownie.</string>
@@ -193,7 +179,6 @@
     <string name="modules_restore_done">Przywrócono %1$d modułów, pominięto %2$d, które nie zostały tutaj zainstalowane.</string>
     <string name="modules_restore_failed">Nie udało się odczytać tej kopii.</string>
     <string name="modules_search_hint">Wyszukaj moduły</string>
-    <string name="modules_clear_search">Wyczyść wyszukiwanie</string>
     <string name="modules_filter">Filtr</string>
     <string name="modules_section_active">Uruchomione</string>
     <string name="modules_section_inactive">Nieuruchomione</string>
@@ -223,10 +208,7 @@
     <string name="ambience_none">Nieruchoma</string>
     <!-- Settings: where the panels live. Nothing on Android teaches a long press on a bar. -->
     <string name="settings_navigation">Nawigacja</string>
-    <string name="settings_floating_nav">Pływająca nawigacja</string>
-    <string name="settings_floating_nav_summary">Zastępuje pasek małą kulką, którą można przeciągnąć w dowolne miejsce. Przytrzymaj ją, aby rozłożyć panele, lub naciśnij, aby pozostały otwarte.</string>
     <!-- Settings: activity feed -->
-    <string name="settings_activity">Strumień aktywności</string>
     <plurals name="settings_window_months">
         <item quantity="one">Ostatni %1$d miesiąc</item>
         <item quantity="few">Ostatnie %1$d miesiące</item>
@@ -405,10 +387,7 @@
     <string name="canary_build">Canary %1$d</string>
     <string name="canary_report_title">Znalazłeś coś?</string>
     <string name="canary_report_body">Canary, która zawodzi, to właśnie powód, by ją uruchamiać — dopiero zgłoszenie zmienia to w poprawkę. Jeśli tropisz błąd, weź archiwum Debug: zapisuje znacznie więcej, a tego właśnie wymaga zgłoszenie.</string>
-    <string name="home_contributors_by_commits">Najwięcej zatwierdzeń</string>
-    <string name="home_contributors_by_recent">Najnowsi</string>
     <string name="scope_recommended_only">To, czego wymaga moduł</string>
-    <string name="home_resting">Przerwa — aktywność zapisana. Pociągnij, aby odświeżyć.</string>
     <string name="report_title">Zanim zgłosisz</string>
     <string name="report_step_canary">Najpierw wypróbuj najnowsze Canary</string>
     <string name="report_step_canary_body">Może to być już naprawione, a kompilacja debug jest tym, czego potrzebują opiekunowie, aby ci pomóc. Pozostań na głównej gałęzi — kompilacje żądań zmian są niestabilne.</string>
@@ -457,7 +436,6 @@
     <string name="update_rollback">Cofnij</string>
     <string name="update_reinstall">Zainstaluj ponownie</string>
     <string name="update_rollback_warning">Starsza niż ta, którą posiadasz. Jeśli korzysta ze starszej bazy danych, wycofanie zresetuje, które moduły są włączone i do czego się odwołują — najpierw wykonaj kopię swoich modułów.</string>
-    <string name="settings_window_all">Od początku</string>
     <string name="update_diverged">Ten sam numer wersji, inna kompilacja — to, co jest uruchomione, nie zostało skompilowane z tej wersji</string>
     <string name="scope_framework_restart_title">Framework jeszcze tego nie uwzględnił</string>
     <string name="scope_framework_restart_body">Framework systemu jest ładowany jednorazowo, podczas uruchamiania Androida. Zmiana ta pojawi się dopiero po restarcie frameworka — wszystkie działające aplikacje zostają zamknięte, a sam telefon pozostaje włączony.</string>
@@ -483,7 +461,6 @@
     <string name="launcher_root_generic">twoim menedżerze roota</string>
     <string name="launcher_prompt_title">Covector nie ma jeszcze ikony</string>
     <string name="launcher_prompt_body">Covector działa w ramach innego procesu i nie jest instalowany, więc nic nie pojawia się w launcherze, więc nie ma oczywistej drogi powrotu. Dodaj skrót na ekranie głównym lub zainstaluj go jako zwykłą aplikację.</string>
-    <string name="launcher_prompt_never">Nie pytaj ponownie</string>
     <string name="action_install_other_user">Zainstaluj dla innego użytkownika</string>
     <string name="action_install_other_user_summary">Dodaje ten moduł do profilu, który go nie ma, aby można było określić tam jego zakres</string>
     <string name="action_install_other_user_summary_app">Dodaje tę aplikację do profilu, który jej nie ma, aby moduł w tym profilu mógł ją objąć</string>

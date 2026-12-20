@@ -18,7 +18,6 @@
     <string name="status_inactive">Non activé</string>
     <string name="status_mismatched">Versions incompatibles</string>
     <string name="status_checking">Vérification…</string>
-    <string name="status_open_details">Ouvrir l\'état du système</string>
 
     <string name="issue_sepolicy_title">Politique SELinux non chargée</string>
     <string name="issue_sepolicy_summary">Certaines fonctions ne marcheront pas. Cela signifie en général que l\'implémentation root n\'a pas appliqué les règles de Covector.</string>
@@ -45,7 +44,6 @@
     <string name="info_not_injected">Non injecté</string>
     <string name="status_notification">Notification d\'état</string>
     <string name="status_notification_summary">Une notification persistante indiquant que Covector fonctionne.</string>
-    <string name="home_quarter_title">Activité récente</string>
     <plurals name="home_commit_count">
         <item quantity="one">%1$d commit</item>
         <item quantity="other">%1$d commits</item>
@@ -54,10 +52,6 @@
         <item quantity="one">par %1$d personne</item>
         <item quantity="other">par %1$d personnes</item>
     </plurals>
-    <string name="home_since">depuis %1$s</string>
-    <string name="home_no_activity">Aucun commit ces six derniers mois.</string>
-    <string name="home_loading_activity">Chargement de l\'activité récente…</string>
-    <string name="home_offline">Activité enregistrée — GitHub était injoignable.</string>
     <string name="home_bumps">%1$d mises à jour de dépendances</string>
     <string name="home_contribute">Participer</string>
     <string name="home_test_canary">Tester canary</string>
@@ -84,7 +78,6 @@
         <item quantity="other">%1$d jours de calme</item>
     </plurals>
 
-    <string name="appearance_title">Apparence</string>
     <string name="appearance_theme">Thème</string>
     <string name="appearance_theme_system">Suivre le système</string>
     <string name="appearance_theme_light">Clair</string>
@@ -92,8 +85,6 @@
     <string name="appearance_dynamic_color">Couleurs du fond d\'écran</string>
     <string name="appearance_amoled">Noir pur en thème sombre</string>
     <string name="appearance_amoled_summary">Économise la batterie sur les écrans OLED.</string>
-    <string name="egg_two_more">Encore deux fois…</string>
-    <string name="egg_one_more">Encore une fois…</string>
 
     <string name="modules_empty">Aucun module installé.</string>
     <string name="modules_scan_failed">La liste des paquets installés n\'a pas pu être lue, les modules présents sur cet appareil sont donc inconnus. Tirez pour réessayer.</string>
@@ -106,7 +97,6 @@
     <string name="modules_restore_done">%1$d modules restaurés, %2$d ignorés car non installés ici.</string>
     <string name="modules_restore_failed">Impossible de lire cette sauvegarde.</string>
     <string name="modules_search_hint">Rechercher un module</string>
-    <string name="modules_clear_search">Effacer la recherche</string>
     <string name="modules_filter">Filtrer</string>
     <string name="modules_section_active">En cours</string>
     <string name="modules_section_inactive">À l\'arrêt</string>
@@ -133,10 +123,7 @@
     <string name="ambience_none">Immobile</string>
 
     <string name="settings_navigation">Navigation</string>
-    <string name="settings_floating_nav">Navigation flottante</string>
-    <string name="settings_floating_nav_summary">Remplace la barre par une petite boule que vous pouvez déplacer où vous voulez. Maintenez-la pour déployer les sections, ou touchez-la pour les garder ouvertes.</string>
 
-    <string name="settings_activity">Fil d\'activité</string>
     <plurals name="settings_window_months">
         <item quantity="one">Dernier %1$d mois</item>
         <item quantity="other">%1$d derniers mois</item>
@@ -239,10 +226,7 @@
     <string name="canary_build">canary %1$d</string>
     <string name="canary_report_title">Vous avez trouvé quelque chose ?</string>
     <string name="canary_report_body">Une canary qui déraille, c\'est précisément l\'intérêt d\'en utiliser une — c\'est le rapport qui la transforme en correctif. Prenez le ZIP Debug si vous traquez un bogue : il journalise bien plus, et c\'est ce qu\'un rapport demande.</string>
-    <string name="home_contributors_by_commits">Plus de commits</string>
-    <string name="home_contributors_by_recent">Plus récents</string>
     <string name="scope_recommended_only">Ce que le module demande</string>
-    <string name="home_resting">En pause — activité enregistrée. Tirez pour actualiser.</string>
     <string name="report_title">Avant de signaler</string>
     <string name="report_step_canary">Essayez d\'abord la dernière canary</string>
     <string name="report_step_canary_body">C\'est peut-être déjà corrigé, et un build de débogage est ce dont les mainteneurs ont besoin pour vous aider. Restez sur master — les builds de pull request sont instables.</string>
@@ -291,15 +275,10 @@
     <string name="update_rollback">Revenir</string>
     <string name="update_reinstall">Réinstaller</string>
     <string name="update_rollback_warning">Plus ancienne que la vôtre. Si sa base est antérieure, revenir réinitialise les modules activés et leurs portées — sauvegardez-les d\'abord.</string>
-    <string name="settings_window_all">Depuis le début</string>
     <string name="update_diverged">Même numéro de version, build différent — ce qui tourne ne vient pas de cette version</string>
-    <string name="home_filter_clear">Tout afficher</string>
-    <string name="home_filter_remove">Ne plus afficher uniquement %1$s</string>
     <string name="home_history_loading">Remontée dans le temps…</string>
     <string name="home_history_more">Charger les commits plus anciens</string>
     <string name="home_history_beginning">Tout a commencé le %1$s</string>
-    <string name="home_scroll_top">Revenir en haut</string>
-    <string name="home_scroll_down">Écran suivant</string>
     <string name="action_not_in_store">Absent du dépôt</string>
     <string name="action_not_in_store_summary">Les mises à jour de ce module ne peuvent pas être vérifiées</string>
     <string name="action_update_to">Mettre à jour vers %1$s</string>
@@ -328,7 +307,6 @@
         <item quantity="one">%1$d module n’a pas pu être mis à jour</item>
         <item quantity="other">%1$d modules n’ont pas pu être mis à jour</item>
     </plurals>
-    <string name="home_window_changed">Activité enregistrée pour la nouvelle période — tirez pour actualiser</string>
     <string name="home_history_window_end">C’est tout pour cette période</string>
     <string name="update_same_number">Même numéro, autre version</string>
     <string name="modules_load_no_apk">Activé, mais le framework n’a pas trouvé son APK à charger.</string>
@@ -421,7 +399,6 @@
     <string name="launcher_root_generic">votre gestionnaire root</string>
     <string name="launcher_prompt_title">Covector n\'a pas encore d\'icône</string>
     <string name="launcher_prompt_body">Covector s\'exécute dans un autre processus au lieu d\'être installé : rien n\'apparaît dans votre lanceur et il n\'y a pas de moyen évident d\'y revenir. Donnez-lui un raccourci sur l\'écran d\'accueil, ou installez-le comme une application ordinaire.</string>
-    <string name="launcher_prompt_never">Ne plus demander</string>
     <string name="action_install_other_user">Installer pour un autre utilisateur</string>
     <string name="action_install_other_user_summary">Ajoute ce module à un profil qui ne l’a pas, afin de lui donner une portée là-bas</string>
     <string name="action_install_other_user_summary_app">Ajoute cette appli à un profil qui ne l’a pas, afin qu’un module de ce profil puisse l’atteindre</string>

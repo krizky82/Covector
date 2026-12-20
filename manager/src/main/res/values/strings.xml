@@ -32,7 +32,6 @@
     <!-- The framework is running but speaks a different generation of the manager interface. -->
     <string name="status_mismatched">Version mismatch</string>
     <string name="status_checking">Checking…</string>
-    <string name="status_open_details">Open system status</string>
 
     <!-- Degraded causes, in the priority order the daemon reports them -->
     <string name="issue_sepolicy_title">SELinux policy not loaded</string>
@@ -93,7 +92,6 @@
     <string name="force_launcher_icons">Stop apps hiding their launcher icons</string>
     <string name="force_launcher_icons_summary">Since Android 10, an app that hides its own launcher icon gets one back that opens its app info page. Turn this off to let it stay hidden — your launcher may not catch up until it restarts. Apps that never had a launcher icon, including most modules, are unaffected.</string>
     <!-- Home: the community feed -->
-    <string name="home_quarter_title">Recent activity</string>
     <!-- Example: "7 commits by 4 people" -->
     <plurals name="home_commit_count">
         <item quantity="one">%1$d commit</item>
@@ -103,19 +101,10 @@
         <item quantity="one">by %1$d person</item>
         <item quantity="other">by %1$d people</item>
     </plurals>
-    <string name="home_since">since %1$s</string>
-    <string name="home_filter_clear">Show all</string>
-    <string name="home_filter_remove">Stop showing only %1$s</string>
-    <string name="home_scroll_top">Back to top</string>
-    <string name="home_scroll_down">Next screen</string>
     <string name="home_history_loading">Reaching further back…</string>
     <string name="home_history_more">Load earlier commits</string>
     <string name="home_history_window_end">That is everything in this range</string>
     <string name="home_history_beginning">Where it began, %1$s</string>
-    <string name="home_no_activity">No commits in the last six months.</string>
-    <string name="home_loading_activity">Loading recent activity…</string>
-    <string name="home_window_changed">Showing saved activity for the new range — pull to refresh</string>
-    <string name="home_offline">Showing saved activity — could not reach GitHub.</string>
     <string name="home_bumps">%1$d dependency updates</string>
     <string name="home_contribute">Take part</string>
     <string name="home_test_canary">Try a canary</string>
@@ -145,7 +134,6 @@
     </plurals>
 
     <!-- Home appearance sheet. Settings live beside what they change, not in one heap. -->
-    <string name="appearance_title">Appearance</string>
     <string name="appearance_theme">Theme</string>
     <string name="appearance_theme_system">Follow system</string>
     <string name="appearance_theme_light">Light</string>
@@ -153,8 +141,6 @@
     <string name="appearance_dynamic_color">Colours from wallpaper</string>
     <string name="appearance_amoled">True black in dark mode</string>
     <string name="appearance_amoled_summary">Saves power on OLED screens.</string>
-    <string name="egg_two_more">Two more times…</string>
-    <string name="egg_one_more">One more time…</string>
 
     <!-- Modules -->
     <string name="modules_empty">No modules installed.</string>
@@ -188,7 +174,6 @@
     <string name="modules_restore_done">Restored %1$d modules, skipped %2$d not installed here.</string>
     <string name="modules_restore_failed">Could not read that backup.</string>
     <string name="modules_search_hint">Search modules</string>
-    <string name="modules_clear_search">Clear search</string>
     <string name="modules_filter">Filter</string>
     <string name="modules_section_active">Running</string>
     <string name="modules_section_inactive">Not running</string>
@@ -224,11 +209,8 @@
     <string name="nav_style_ball">Buttons</string>
     <string name="nav_style_docked">Docked</string>
     <string name="nav_style_floating">Floating</string>
-    <string name="settings_floating_nav">Floating navigation</string>
-    <string name="settings_floating_nav_summary">Replaces the bar with a small ball you can drag anywhere. Hold it to fan the panels out, or tap it to keep them open.</string>
 
     <!-- Settings: activity feed -->
-    <string name="settings_activity">Activity feed</string>
     <plurals name="settings_window_months">
         <item quantity="one">Last %1$d month</item>
         <item quantity="other">Last %1$d months</item>
@@ -388,10 +370,7 @@
     <string name="canary_build">canary %1$d</string>
     <string name="canary_report_title">Found something?</string>
     <string name="canary_report_body">A canary that misbehaves is the whole point of running one — a report is what turns it into a fix. Take the Debug zip if you are chasing a bug: it logs far more, and it is what a report needs.</string>
-    <string name="home_contributors_by_commits">Most commits</string>
-    <string name="home_contributors_by_recent">Most recent</string>
     <string name="scope_recommended_only">What the module asks for</string>
-    <string name="home_resting">Taking a rest — saved activity. Pull to refresh.</string>
     <string name="report_title">Before you report</string>
     <string name="report_step_canary">Try the latest canary first</string>
     <string name="report_step_canary_body">It may already be fixed, and a debug build is what maintainers need to help you. Stay on master — pull-request builds are unstable.</string>
@@ -442,7 +421,6 @@
     <string name="update_rollback">Roll back</string>
     <string name="update_reinstall">Reinstall</string>
     <string name="update_rollback_warning">Older than what you have. If it uses an older database, rolling back resets which modules are on and what they hook — back your modules up first.</string>
-    <string name="settings_window_all">From the start</string>
     <string name="update_diverged">Same version number, different build — what is running was not built from this release</string>
     <string name="scope_framework_restart_title">The framework has not picked this up yet</string>
     <string name="scope_framework_restart_body">System Framework is loaded once, when Android starts it. This change reaches it only when the framework restarts — every running app closes, and the phone itself stays on.</string>
@@ -468,7 +446,6 @@
     <string name="launcher_root_generic">your root manager</string>
     <string name="launcher_prompt_title">Covector has no icon yet</string>
     <string name="launcher_prompt_body">Covector runs inside another process rather than being installed, so nothing appears in your launcher and there is no obvious way back in. Give it a home screen shortcut, or install it as an ordinary app.</string>
-    <string name="launcher_prompt_never">Don\'t ask again</string>
     <string name="action_install_other_user">Install for another user</string>
     <string name="action_install_other_user_summary">Puts this module into a profile that does not have it, so it can be scoped there</string>
     <string name="action_install_other_user_summary_app">Puts this app into a profile that does not have it, so a module in that profile can reach it</string>
@@ -479,9 +456,6 @@
     <string name="action_install_other_user_prompt_app">Choose the user to install this app for.</string>
     <string name="action_installed_other_user">Installed for %1$s.</string>
     <string name="action_install_other_user_failed">Could not install for %1$s.</string>
-    <string name="appearance_variant">Surface style</string>
     <string name="variant_material">Material</string>
     <string name="variant_hyperos4">HyperOS4</string>
-    <string name="settings_glass_bottom_nav">Floating tab bar</string>
-    <string name="settings_glass_bottom_nav_summary">On: an inset pill above the content. Off: docked to the bottom edge at full width.</string>
 </resources>

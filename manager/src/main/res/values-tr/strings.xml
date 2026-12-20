@@ -18,7 +18,6 @@
     <string name="status_inactive">Etkinleştirilmedi</string>
     <string name="status_mismatched">Sürüm uyuşmazlığı</string>
     <string name="status_checking">Denetleniyor…</string>
-    <string name="status_open_details">Sistem durumunu aç</string>
 
     <string name="issue_sepolicy_title">SELinux ilkesi yüklenmedi</string>
     <string name="issue_sepolicy_summary">Bazı özellikler çalışmayacak. Bu genellikle root uygulamasının Covector\'ün ilke kurallarını uygulamadığı anlamına gelir.</string>
@@ -45,7 +44,6 @@
     <string name="info_not_injected">Enjekte edilmedi</string>
     <string name="status_notification">Durum bildirimi</string>
     <string name="status_notification_summary">Covector\'ün çalıştığını gösteren kalıcı bir bildirim.</string>
-    <string name="home_quarter_title">Son hareketler</string>
     <plurals name="home_commit_count">
         <item quantity="one">%1$d commit</item>
         <item quantity="other">%1$d commit</item>
@@ -54,10 +52,6 @@
         <item quantity="one">%1$d kişiden</item>
         <item quantity="other">%1$d kişiden</item>
     </plurals>
-    <string name="home_since">%1$s tarihinden beri</string>
-    <string name="home_no_activity">Son altı ayda hiç commit yok.</string>
-    <string name="home_loading_activity">Son hareketler yükleniyor…</string>
-    <string name="home_offline">Kayıtlı hareketler gösteriliyor — GitHub\'a ulaşılamadı.</string>
     <string name="home_bumps">%1$d bağımlılık güncellemesi</string>
     <string name="home_contribute">Katıl</string>
     <string name="home_test_canary">Canary dene</string>
@@ -84,7 +78,6 @@
         <item quantity="other">%1$d gün sessizlik</item>
     </plurals>
 
-    <string name="appearance_title">Görünüm</string>
     <string name="appearance_theme">Tema</string>
     <string name="appearance_theme_system">Sistemi izle</string>
     <string name="appearance_theme_light">Açık</string>
@@ -92,8 +85,6 @@
     <string name="appearance_dynamic_color">Duvar kâğıdından renkler</string>
     <string name="appearance_amoled">Koyu temada saf siyah</string>
     <string name="appearance_amoled_summary">OLED ekranlarda güç tasarrufu sağlar.</string>
-    <string name="egg_two_more">İki kez daha…</string>
-    <string name="egg_one_more">Bir kez daha…</string>
 
     <string name="modules_empty">Kurulu modül yok.</string>
     <string name="modules_scan_failed">Kurulu paketlerin listesi okunamadı, bu yüzden bu cihazda hangi modüllerin bulunduğu bilinmiyor. Yeniden denemek için çekin.</string>
@@ -106,7 +97,6 @@
     <string name="modules_restore_done">%1$d modül geri yüklendi, burada kurulu olmayan %2$d tanesi atlandı.</string>
     <string name="modules_restore_failed">Bu yedek okunamadı.</string>
     <string name="modules_search_hint">Modül ara</string>
-    <string name="modules_clear_search">Aramayı temizle</string>
     <string name="modules_filter">Süz</string>
     <string name="modules_section_active">Çalışıyor</string>
     <string name="modules_section_inactive">Çalışmıyor</string>
@@ -133,10 +123,7 @@
     <string name="ambience_none">Durgun</string>
 
     <string name="settings_navigation">Gezinme</string>
-    <string name="settings_floating_nav">Yüzen gezinme</string>
-    <string name="settings_floating_nav_summary">Çubuğu, istediğiniz yere sürükleyebileceğiniz küçük bir topla değiştirir. Panelleri yelpaze gibi açmak için basılı tutun, açık kalmaları için dokunun.</string>
 
-    <string name="settings_activity">Hareket akışı</string>
     <plurals name="settings_window_months">
         <item quantity="one">Son %1$d ay</item>
         <item quantity="other">Son %1$d ay</item>
@@ -239,10 +226,7 @@
     <string name="canary_build">canary %1$d</string>
     <string name="canary_report_title">Bir şey mi buldunuz?</string>
     <string name="canary_report_body">Hatalı davranan bir canary, onu çalıştırmanın asıl sebebidir — bildirim, onu bir düzeltmeye dönüştüren şeydir. Bir hatanın peşindeyseniz Debug ZIP dosyasını alın: çok daha fazlasını günlüğe yazar ve bir bildirimin ihtiyacı olan da budur.</string>
-    <string name="home_contributors_by_commits">En çok commit</string>
-    <string name="home_contributors_by_recent">En yeni</string>
     <string name="scope_recommended_only">Modülün istedikleri</string>
-    <string name="home_resting">Mola veriliyor — kayıtlı hareketler. Yenilemek için çekin.</string>
     <string name="report_title">Bildirmeden önce</string>
     <string name="report_step_canary">Önce en son canary\'yi deneyin</string>
     <string name="report_step_canary_body">Sorun çoktan giderilmiş olabilir; ayrıca bakımcıların size yardım edebilmesi için hata ayıklama sürümü gerekir. master\'da kalın — pull request derlemeleri kararsızdır.</string>
@@ -291,15 +275,10 @@
     <string name="update_rollback">Geri dön</string>
     <string name="update_reinstall">Yeniden kur</string>
     <string name="update_rollback_warning">Kurulu olandan eski. Veritabanı daha eskiyse geri dönmek hangi modüllerin açık olduğunu ve neye bağlandıklarını sıfırlar — önce yedekleyin.</string>
-    <string name="settings_window_all">En baştan</string>
     <string name="update_diverged">Sürüm numarası aynı, derleme farklı — çalışan şey bu sürümden derlenmedi</string>
-    <string name="home_filter_clear">Tümünü göster</string>
-    <string name="home_filter_remove">Yalnızca %1$s gösterimini bırak</string>
     <string name="home_history_loading">Daha geriye gidiliyor…</string>
     <string name="home_history_more">Daha eski işlemeleri yükle</string>
     <string name="home_history_beginning">Her şeyin başladığı gün, %1$s</string>
-    <string name="home_scroll_top">Başa dön</string>
-    <string name="home_scroll_down">Sonraki ekran</string>
     <string name="action_not_in_store">Depoda yok</string>
     <string name="action_not_in_store_summary">Bu modülün güncellemeleri denetlenemez</string>
     <string name="action_update_to">%1$s sürümüne güncelle</string>
@@ -328,7 +307,6 @@
         <item quantity="one">%1$d modül güncellenemedi</item>
         <item quantity="other">%1$d modül güncellenemedi</item>
     </plurals>
-    <string name="home_window_changed">Yeni aralık için kayıtlı etkinlik gösteriliyor — yenilemek için çekin</string>
     <string name="home_history_window_end">Bu aralıktaki her şey bu kadar</string>
     <string name="update_same_number">Aynı numara, farklı yapı</string>
     <string name="modules_load_no_apk">Etkin, ancak çerçeve yüklenecek APK’sını bulamadı.</string>
@@ -421,7 +399,6 @@
     <string name="launcher_root_generic">root yöneticiniz</string>
     <string name="launcher_prompt_title">Covector\'ün henüz bir simgesi yok</string>
     <string name="launcher_prompt_body">Covector kurulmak yerine başka bir sürecin içinde çalışır; bu yüzden başlatıcınızda hiçbir şey görünmez ve geri dönmenin bariz bir yolu yoktur. Ona ana ekranda bir kısayol verin ya da sıradan bir uygulama olarak kurun.</string>
-    <string name="launcher_prompt_never">Bir daha sorma</string>
     <string name="action_install_other_user">Başka kullanıcı için yükle</string>
     <string name="action_install_other_user_summary">Bu modülü, onda olmayan bir profile ekler; böylece orada kapsam verilebilir</string>
     <string name="action_install_other_user_summary_app">Bu uygulamayı, ona sahip olmayan bir profile ekler; böylece o profildeki bir modül ona erişebilir</string>
