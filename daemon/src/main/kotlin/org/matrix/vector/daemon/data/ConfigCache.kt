@@ -49,6 +49,12 @@ object ConfigCache {
   // pair, never a half-built index. Two threads racing to rebuild on a swap compute the same result.
   @Volatile private var moduleIndex: Pair<Map<String, LoadedModule>, Map<Int, LoadedModule>>? = null
 
+  // system_server asks for its modules twice during one injection: once for legacy modules and once
+  // for modern ones. Each answer reparses every module APK and stages its native libraries, so keep
+  // the result against the state it was built from. A config write requests a cache update, whose
+  // atomic state swap is the invalidation signal — the same visibility rule the other readers use.
+  @Volatile private var systemServerModules: Pair<DaemonState, List<LoadedModule>>? = null
+
   private fun indexFor(modules: Map<String, LoadedModule>): Map<Int, LoadedModule> {
     val cached = moduleIndex
     if (cached?.first === modules) return cached.second
@@ -534,14 +540,26 @@ object ConfigCache {
   }
 
   fun getModulesForSystemServer(): List<LoadedModule> {
+    return synchronized(this) {
+      val currentState = state
+      val cached = systemServerModules
+      if (cached?.first === currentState) {
+        cached.second
+      } else {
+        val modules = buildModulesForSystemServer(currentState)
+        systemServerModules = currentState to modules
+        modules
+      }
+    }
+  }
+
+  private fun buildModulesForSystemServer(currentState: DaemonState): List<LoadedModule> {
     val modules = mutableListOf<LoadedModule>()
     if (!android.os.SELinux.checkSELinuxAccess(
         "u:r:system_server:s0", "u:r:system_server:s0", "process", "execmem")) {
       Log.e(TAG, "Skipping system_server injection: sepolicy execmem denied")
       return modules
     }
-
-    val currentState = state
 
     ModuleDatabase.systemServerModuleRows().forEach { row ->
           run {
