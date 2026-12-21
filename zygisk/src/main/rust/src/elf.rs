@@ -109,7 +109,7 @@ fn cstr_at(table: &[u8], off: usize) -> Option<&[u8]> {
     Some(&rest[..end])
 }
 
-fn section_bytes<'a>(bytes: &'a [u8], section: Section) -> Option<&'a [u8]> {
+fn section_bytes(bytes: &[u8], section: Section) -> Option<&[u8]> {
     if section.kind == SHT_NOBITS {
         return None;
     }
@@ -131,7 +131,7 @@ fn parse_sections(bytes: &[u8]) -> Option<(Vec<Section>, &[u8])> {
     }
     let table = slice_at(bytes, shoff, shnum.checked_mul(SHDR_SIZE)?)?;
     let sections = table
-        .chunks_exact(SHDR_SIZE)
+        .as_chunks::<SHDR_SIZE>().0.iter()
         .map(|sh| Section {
             name_off: u32_at(sh, 0).unwrap_or(0),
             kind: u32_at(sh, 4).unwrap_or(0),
@@ -159,7 +159,7 @@ fn parse_symbols(bytes: &[u8], section: Section, strings: &[u8]) -> Vec<Sym> {
     let Some(data) = section_bytes(bytes, section) else {
         return Vec::new();
     };
-    data.chunks_exact(SYM_SIZE)
+    data.as_chunks::<SYM_SIZE>().0.iter()
         .filter_map(|sym| {
             let name_off = u32_at(sym, 0)? as usize;
             let name = cstr_at(strings, name_off)?;
@@ -356,6 +356,7 @@ impl ParsedElf {
         if index < table.symndx as usize {
             return 0;
         }
+        #[allow(clippy::explicit_counter_loop)] // `index` starts at the bucket head, not 0
         for _ in 0..self.dynsyms.len() {
             let chain = match table.chains.get(index - table.symndx as usize) {
                 Some(chain) => *chain,
@@ -417,7 +418,7 @@ impl ParsedElf {
                 return Vec::new();
             };
             let mut symbols = Vec::new();
-            for sym in table.chunks_exact(SYM_SIZE) {
+            for sym in table.as_chunks::<SYM_SIZE>().0 {
                 let kind = sym[4] & 0xf;
                 let size = match u64_at(sym, 16) {
                     Some(size) => size,
@@ -516,6 +517,9 @@ fn guard<T, F: FnOnce() -> T>(fallback: T, body: F) -> T {
 /// Parses an ELF64 image. The returned handle borrows `data`; the caller must free it before the
 /// mapped image goes away. A null result means the image could not be parsed safely.
 #[unsafe(no_mangle)]
+/// # Safety
+/// Every pointer must be null or valid for the length passed alongside it, and a handle must come
+/// from the matching open function and be used from one thread at a time.
 pub unsafe extern "C" fn vxe_parse_image(data: *const c_void, len: usize) -> *mut c_void {
     guard(ptr::null_mut(), || {
         if data.is_null() {
@@ -533,6 +537,9 @@ pub unsafe extern "C" fn vxe_parse_image(data: *const c_void, len: usize) -> *mu
 
 /// Merges the `.symtab` from a decompressed `.gnu_debugdata` image into an existing handle.
 #[unsafe(no_mangle)]
+/// # Safety
+/// Every pointer must be null or valid for the length passed alongside it, and a handle must come
+/// from the matching open function and be used from one thread at a time.
 pub unsafe extern "C" fn vxe_add_symtab(image: *mut c_void, data: *const c_void, len: usize) -> i32 { unsafe {
     guard(0, || {
         if image.is_null() || data.is_null() {
@@ -548,6 +555,9 @@ pub unsafe extern "C" fn vxe_add_symtab(image: *mut c_void, data: *const c_void,
 }}
 
 #[unsafe(no_mangle)]
+/// # Safety
+/// Every pointer must be null or valid for the length passed alongside it, and a handle must come
+/// from the matching open function and be used from one thread at a time.
 pub unsafe extern "C" fn vxe_symbol_offset(
     image: *const c_void,
     name: *const c_char,
@@ -558,11 +568,14 @@ pub unsafe extern "C" fn vxe_symbol_offset(
             return 0;
         }
         let parsed = &*(image as *const ParsedElf);
-        parsed.symbol_offset(std::slice::from_raw_parts(name as *const u8, name_len))
+        parsed.symbol_offset(std::slice::from_raw_parts(name, name_len))
     })
 }}
 
 #[unsafe(no_mangle)]
+/// # Safety
+/// Every pointer must be null or valid for the length passed alongside it, and a handle must come
+/// from the matching open function and be used from one thread at a time.
 pub unsafe extern "C" fn vxe_prefix_offset(
     image: *const c_void,
     prefix: *const c_char,
@@ -573,11 +586,14 @@ pub unsafe extern "C" fn vxe_prefix_offset(
             return 0;
         }
         let parsed = &*(image as *const ParsedElf);
-        parsed.prefix_offset(std::slice::from_raw_parts(prefix as *const u8, prefix_len))
+        parsed.prefix_offset(std::slice::from_raw_parts(prefix, prefix_len))
     })
 }}
 
 #[unsafe(no_mangle)]
+/// # Safety
+/// Every pointer must be null or valid for the length passed alongside it, and a handle must come
+/// from the matching open function and be used from one thread at a time.
 pub unsafe extern "C" fn vxe_bias(image: *const c_void) -> u64 { unsafe {
     guard(0, || {
         if image.is_null() {
@@ -588,6 +604,9 @@ pub unsafe extern "C" fn vxe_bias(image: *const c_void) -> u64 { unsafe {
 }}
 
 #[unsafe(no_mangle)]
+/// # Safety
+/// Every pointer must be null or valid for the length passed alongside it, and a handle must come
+/// from the matching open function and be used from one thread at a time.
 pub unsafe extern "C" fn vxe_free_image(image: *mut c_void) { unsafe {
     guard((), || {
         if !image.is_null() {

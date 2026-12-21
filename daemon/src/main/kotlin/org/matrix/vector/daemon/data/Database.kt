@@ -195,10 +195,15 @@ class Database(context: Context? = FakeContext()) :
       db.execSQL("ALTER TABLE scope RENAME TO old_scope;")
       db.execSQL("ALTER TABLE configs RENAME TO old_configs;")
       onCreate(db) // Recreate tables with strict constraints
-      runCatching { db.execSQL("INSERT INTO scope SELECT * FROM old_scope;") }
-      runCatching { db.execSQL("INSERT INTO configs SELECT * FROM old_configs;") }
-      db.execSQL("DROP TABLE old_scope;")
-      db.execSQL("DROP TABLE old_configs;")
+      // A table is dropped only once its rows are safely copied; a failed copy keeps the old one
+      // so the data can still be recovered, and says so.
+      for ((old, new) in listOf("old_scope" to "scope", "old_configs" to "configs")) {
+        val copied =
+            runCatching { db.execSQL("INSERT INTO $new SELECT * FROM $old;") }
+                .onFailure { Log.e(TAG, "Could not copy $old into $new; keeping $old", it) }
+                .isSuccess
+        if (copied) db.execSQL("DROP TABLE $old;")
+      }
     }
     if (oldVersion < 3) {
       db.execSQL("UPDATE scope SET app_pkg_name = 'system' WHERE app_pkg_name = 'android';")

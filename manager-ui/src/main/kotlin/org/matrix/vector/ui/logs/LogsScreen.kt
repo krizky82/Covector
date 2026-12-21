@@ -1,6 +1,7 @@
 package org.matrix.vector.ui.logs
 
 import android.content.Context
+import android.widget.Toast
 import android.content.Intent
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -1169,9 +1170,12 @@ private fun shareFile(context: Context, uri: Uri, mimeType: String) {
             putExtra(Intent.EXTRA_STREAM, uri)
             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
         }
-    runCatching {
-        context.startActivity(
-            Intent.createChooser(intent, null).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        )
-    }
+    val shown =
+        runCatching {
+                context.startActivity(
+                    Intent.createChooser(intent, null).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                )
+            }
+            .isSuccess
+    if (!shown) Toast.makeText(context, R.string.logs_share_failed, Toast.LENGTH_SHORT).show()
 }

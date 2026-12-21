@@ -493,10 +493,12 @@ class CircuitRenderer : AmbienceRenderer {
 
             var drawn = 0f
             val target = trace.total * stagger
-            trace.points.zipWithNext { a, b ->
+            for (k in 0 until trace.points.size - 1) {
+                val a = trace.points[k]
+                val b = trace.points[k + 1]
                 val segment = hypot(b.x - a.x, b.y - a.y)
-                if (drawn >= target) return@zipWithNext
-                val fraction = ((target - drawn) / segment).coerceIn(0f, 1f)
+                if (drawn >= target) break
+                val fraction = if (segment > 0f) ((target - drawn) / segment).coerceIn(0f, 1f) else 1f
                 drawLine(
                     // The board is the picture rather than a texture behind one, and much below
                     // this it disappears against a light wallpaper.

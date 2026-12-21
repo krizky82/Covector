@@ -108,4 +108,5 @@
     <string name="logs_clear_confirm">Clear</string>
     <string name="logs_clear_done">The log has been cleared</string>
     <string name="logs_clear_unreachable">Could not clear the log</string>
+    <string name="logs_share_failed">No app can share this file</string>
 </resources>

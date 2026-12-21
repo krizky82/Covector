@@ -2,6 +2,7 @@ package org.matrix.vector.manager.ui.screens.web
 
 import android.content.ActivityNotFoundException
 import android.content.Intent
+import android.widget.Toast
 import android.graphics.Bitmap
 import android.net.Uri
 import android.view.ViewGroup
@@ -139,11 +140,17 @@ fun WebScreen(url: String, onNavigateBack: () -> Unit) {
                             // Anything that is not web traffic — intent://, market:// — has to
                             // leave, because a WebView cannot render it.
                             if (scheme != "http" && scheme != "https") {
-                                runCatching {
-                                    context.startActivity(
-                                        Intent(Intent.ACTION_VIEW, target)
-                                            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                                    )
+                                val opened =
+                                    runCatching {
+                                            context.startActivity(
+                                                Intent(Intent.ACTION_VIEW, target)
+                                                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                            )
+                                        }
+                                        .isSuccess
+                                if (!opened) {
+                                    Toast.makeText(context, R.string.web_open_failed, Toast.LENGTH_SHORT)
+                                        .show()
                                 }
                                 return true
                             }

@@ -92,7 +92,7 @@ fn files_current(files: &[FileStamp], t0: i64) -> Result<(), String> {
                 if m.ino() != ino {
                     return Err(format!("{} inode changed", file.path.display()));
                 }
-                if mtime_ms + MARGIN_MS > t0 as i64 {
+                if mtime_ms + MARGIN_MS > t0 {
                     return Err(format!(
                         "{} modified after the snapshot (mtime {mtime_ms} t0 {t0})",
                         file.path.display()

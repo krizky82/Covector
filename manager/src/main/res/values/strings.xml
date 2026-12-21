@@ -458,4 +458,5 @@
     <string name="action_install_other_user_failed">Could not install for %1$s.</string>
     <string name="variant_material">Material</string>
     <string name="variant_hyperos4">HyperOS4</string>
+    <string name="web_open_failed">No app can open this link</string>
 </resources>

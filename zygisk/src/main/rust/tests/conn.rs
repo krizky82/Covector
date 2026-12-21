@@ -179,13 +179,12 @@ fn run_app(env: &Env, req: &[u8], after: impl FnOnce(&mut UnixStream)) -> AppRes
     let mut fds = Vec::new();
     let (io, f) = sys::recv_frame(app.as_raw_fd(), sys::mono_ms() + 3000, Some(&mut fds));
     let mut r = AppResult::default();
-    if io == Io::Ok {
-        if let Some(m) = decode_reply(&f) {
+    if io == Io::Ok
+        && let Some(m) = decode_reply(&f) {
             r.got = true;
             r.mods = m;
             r.fds = fds;
         }
-    }
     after(&mut app);
     t.join().unwrap();
     r

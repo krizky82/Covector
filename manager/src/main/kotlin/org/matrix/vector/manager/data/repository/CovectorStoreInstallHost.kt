@@ -5,6 +5,7 @@ import android.content.pm.PackageManager
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import org.matrix.vector.manager.data.model.versionCodeCompat
 import org.matrix.vector.manager.di.ServiceLocator
@@ -57,6 +58,8 @@ class CovectorStoreInstallHost(private val packageName: String) : StoreInstallHo
                 _installedScope.value = manifest.scope
                 _installedIsLegacy.value = manifest.isLegacy
             }
+                // A cancelled scope must stay cancelled; only real failures are best-effort here.
+                .onFailure { if (it is CancellationException) throw it }
         }
     }
 
