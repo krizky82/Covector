@@ -13,6 +13,7 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import okhttp3.Call
@@ -242,7 +243,10 @@ class FrameworkInstaller(
 
     private suspend fun download(call: Call, declaredSize: Long, fileName: String): File =
         withContext(Dispatchers.IO) {
-            val target = File(context.cacheDir, fileName)
+            // A release asset name is remote input: keep only its last segment so it cannot leave cacheDir.
+            val safeName = File(fileName).name
+            if (safeName.isEmpty() || safeName == "..") throw IOException("Unusable file name: $fileName")
+            val target = File(context.cacheDir, safeName)
 
             try {
                 call.execute().use { response ->
@@ -318,7 +322,15 @@ class FrameworkInstaller(
             return
         }
 
-        val exit = done.await()
+        // Bounded: the exit code arrives over a one-way call that can be lost while the daemon is
+        // still alive, and nothing else would ever end this wait.
+        val exit = withTimeoutOrNull(FLASH_TIMEOUT_MS) { done.await() }
+        if (exit == null) {
+            logE("update: no install result within ${FLASH_TIMEOUT_MS / 60_000} min for $path")
+            append("No result was reported. The install may have finished; check System status.")
+            _state.value = FlashStep.Failed(IFrameworkInstallReceiver.INSTALL_NOT_EXECUTED)
+            return
+        }
         _state.value = if (exit == 0) FlashStep.Done else FlashStep.Failed(exit)
     }
 
@@ -340,5 +352,6 @@ class FrameworkInstaller(
     private companion object {
         const val DOWNLOAD_BUFFER = 64 * 1024
         const val MAX_LINES = 500
+        const val FLASH_TIMEOUT_MS = 30 * 60_000L
     }
 }

@@ -71,6 +71,7 @@ class AppRepository(
     private val moduleScanLock = Mutex()
 
     private var moduleScanInFlight: Deferred<Result<List<PackageInfo>>>? = null
+    private var moduleScanInFlightGen = -1
 
     /**
      * Drops the cache so the next read goes back to the daemon.
@@ -126,9 +127,14 @@ class AppRepository(
                 // A refresh joins a live enumeration rather than racing a second one: never
                 // running two at once is the point of sharing them, and a pull is the one input a
                 // person can repeat as fast as they can move their thumb.
-                moduleScanInFlight?.takeIf { it.isActive }
-                    ?: scope.async(Dispatchers.IO) { fetchModuleScanPackages() }
-                        .also { moduleScanInFlight = it }
+                // Only one that began after the last invalidate(): an older one holds the list the
+                // change has already made wrong, and would hand it straight back.
+                moduleScanInFlight?.takeIf { it.isActive && moduleScanInFlightGen == generation.get() }
+                    ?: run {
+                        moduleScanInFlightGen = generation.get()
+                        scope.async(Dispatchers.IO) { fetchModuleScanPackages() }
+                            .also { moduleScanInFlight = it }
+                    }
             }
         return job.await()
     }

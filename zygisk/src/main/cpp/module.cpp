@@ -205,8 +205,12 @@ void CovectorModule::SetupEntryClass(JNIEnv *env) {
 
     // Use the obfuscation map from the config to get the real class name.
     const auto &obfs_map = ConfigBridge::GetInstance()->obfuscation_map();
-    std::string entry_class_name;
-    entry_class_name = obfs_map.at("org.matrix.vector.core.") + "Main";
+    const auto prefix = obfs_map.find("org.matrix.vector.core.");
+    if (prefix == obfs_map.end()) {
+        LOGE("Cannot setup entry class: no obfuscation entry for the core package.");
+        return;
+    }
+    std::string entry_class_name = prefix->second + "Main";
 
     // We must find the class through our custom ClassLoader.
     auto entry_class = this->FindClassFromLoader(env, inject_class_loader_, entry_class_name);

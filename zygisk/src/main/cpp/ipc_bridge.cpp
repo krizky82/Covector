@@ -536,8 +536,12 @@ void IPCBridge::HookBridge(JNIEnv *env) {
 
     // Get framework-specific Java classes and methods ---
     const auto &obfs_map = ConfigBridge::GetInstance()->obfuscation_map();
-    std::string bridge_service_class_name;
-    bridge_service_class_name = obfs_map.at("org.matrix.vector.service.") + "BridgeService";
+    const auto prefix = obfs_map.find("org.matrix.vector.service.");
+    if (prefix == obfs_map.end()) {
+        LOGE("Cannot hook bridge: no obfuscation entry for the service package.");
+        return;
+    }
+    std::string bridge_service_class_name = prefix->second + "BridgeService";
 
     auto bridge_class_ref =
         Context::GetInstance()->FindClassFromCurrentLoader(env, bridge_service_class_name);

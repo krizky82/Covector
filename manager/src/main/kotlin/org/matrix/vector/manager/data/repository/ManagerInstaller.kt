@@ -3,10 +3,14 @@ package org.matrix.vector.manager.data.repository
 import android.content.Context
 import android.content.pm.PackageInfo
 import android.content.pm.PackageInstaller
+import android.os.ParcelFileDescriptor
 import java.io.FileInputStream
 import java.io.InputStream
 import java.security.MessageDigest
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.async
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -220,6 +224,26 @@ class ManagerInstaller(private val context: Context, private val daemon: DaemonC
             .getOrNull()
 
     /**
+     * Asks the daemon for the manager APK, giving up after [APK_TIMEOUT_MS].
+     *
+     * The binder call itself cannot be interrupted, so a daemon that answers after the deadline
+     * still returns a descriptor. The call runs in its own scope and closes a late answer, rather
+     * than letting the timed-out caller drop it unclosed in a process that is never restarted.
+     */
+    @OptIn(ExperimentalCoroutinesApi::class)
+    private suspend fun fetchApk(): ParcelFileDescriptor? {
+        val call = CoroutineScope(Dispatchers.IO).async { daemon.getManagerApk().getOrNull() }
+        val apk = withTimeoutOrNull(APK_TIMEOUT_MS) { call.await() }
+        if (apk == null) {
+            call.invokeOnCompletion { cause ->
+                if (cause == null) runCatching { call.getCompleted()?.close() }
+            }
+        }
+        return apk
+    }
+
+
+    /**
      * Digests the APK the daemon would install, and closes the descriptor it came on.
      *
      * A fresh `getManagerApk` rather than anything [install] holds: that descriptor is read to its
@@ -227,7 +251,7 @@ class ManagerInstaller(private val context: Context, private val daemon: DaemonC
      */
     private suspend fun canonicalDigest(): ByteArray? {
         val apk =
-            withTimeoutOrNull(APK_TIMEOUT_MS) { daemon.getManagerApk().getOrNull() } ?: return null
+            fetchApk() ?: return null
         return try {
             sha256 { FileInputStream(apk.fileDescriptor) }
         } finally {
@@ -269,8 +293,7 @@ class ManagerInstaller(private val context: Context, private val daemon: DaemonC
         withContext(Dispatchers.IO) {
             _state.value = ManagerInstallStep.Installing
 
-            val apk =
-                withTimeoutOrNull(APK_TIMEOUT_MS) { daemon.getManagerApk().getOrNull() }
+            val apk = fetchApk()
             if (apk == null) {
                 // Either the daemon is gone, or it refused: the APK is missing from the module
                 // directory or its signature is not the one this framework was built to accept.
