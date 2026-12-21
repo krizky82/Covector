@@ -42,7 +42,7 @@ fn connected(fd: RawFd) {
     conn::handle_connection_async(own, Env::production_shared());
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 #[used]
 pub static zn_companion_module: ZygiskNextCompanionModule = ZygiskNextCompanionModule {
     target_api_version: TARGET_API_VERSION,

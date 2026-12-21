@@ -38,9 +38,9 @@ pub struct CReply {
     pub count: usize,
 }
 
-unsafe fn bytes<'a>(ptr: *const u8, len: usize) -> &'a [u8] {
+unsafe fn bytes<'a>(ptr: *const u8, len: usize) -> &'a [u8] { unsafe {
     if len == 0 || ptr.is_null() { &[] } else { std::slice::from_raw_parts(ptr, len) }
-}
+}}
 
 fn into_buffer(mut v: Vec<u8>) -> CBuffer {
     let len = v.len();
@@ -55,7 +55,7 @@ fn free_buffer(buf: CBuffer) {
     }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 /// # Safety
 /// Every pointer must be null or valid for the length passed alongside it, and any buffer or
 /// reply handed back must be freed exactly once with the matching `vxh_free_*` function.
@@ -66,7 +66,7 @@ pub unsafe extern "C" fn vxh_encode_request(
     proc: *const u8,
     proc_len: usize,
     out: *mut CBuffer,
-) -> bool {
+) -> bool { unsafe {
     if out.is_null() { return false }
     let r = catch_unwind(|| {
         let package = std::str::from_utf8(bytes(pkg, pkg_len)).ok()?.to_string();
@@ -78,13 +78,13 @@ pub unsafe extern "C" fn vxh_encode_request(
         Ok(Some(b)) if !out.is_null() => { *out = b; true }
         _ => false,
     }
-}
+}}
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 /// # Safety
 /// Every pointer must be null or valid for the length passed alongside it, and any buffer or
 /// reply handed back must be freed exactly once with the matching `vxh_free_*` function.
-pub unsafe extern "C" fn vxh_decode_request(data: *const u8, len: usize, out: *mut CRequest) -> bool {
+pub unsafe extern "C" fn vxh_decode_request(data: *const u8, len: usize, out: *mut CRequest) -> bool { unsafe {
     if out.is_null() { return false }
     let r = catch_unwind(|| protocol::decode_request(bytes(data, len)));
     match r {
@@ -98,13 +98,13 @@ pub unsafe extern "C" fn vxh_decode_request(data: *const u8, len: usize, out: *m
         }
         _ => false,
     }
-}
+}}
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 /// # Safety
 /// Every pointer must be null or valid for the length passed alongside it, and any buffer or
 /// reply handed back must be freed exactly once with the matching `vxh_free_*` function.
-pub unsafe extern "C" fn vxh_encode_reply(mods: *const CModuleEntry, count: usize, out: *mut CBuffer) -> bool {
+pub unsafe extern "C" fn vxh_encode_reply(mods: *const CModuleEntry, count: usize, out: *mut CBuffer) -> bool { unsafe {
     if out.is_null() { return false }
     let r = catch_unwind(|| {
         if count > protocol::MAX_MODULES || (count != 0 && mods.is_null()) { return None }
@@ -127,13 +127,13 @@ pub unsafe extern "C" fn vxh_encode_reply(mods: *const CModuleEntry, count: usiz
         Ok(Some(b)) if !out.is_null() => { *out = b; true }
         _ => false,
     }
-}
+}}
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 /// # Safety
 /// Every pointer must be null or valid for the length passed alongside it, and any buffer or
 /// reply handed back must be freed exactly once with the matching `vxh_free_*` function.
-pub unsafe extern "C" fn vxh_decode_reply(data: *const u8, len: usize, out: *mut CReply) -> bool {
+pub unsafe extern "C" fn vxh_decode_reply(data: *const u8, len: usize, out: *mut CReply) -> bool { unsafe {
     if out.is_null() { return false }
     let r = catch_unwind(|| protocol::decode_reply(bytes(data, len)));
     match r {
@@ -158,13 +158,13 @@ pub unsafe extern "C" fn vxh_decode_reply(data: *const u8, len: usize, out: *mut
         }
         _ => false,
     }
-}
+}}
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 /// # Safety
 /// Every pointer must be null or valid for the length passed alongside it, and any buffer or
 /// reply handed back must be freed exactly once with the matching `vxh_free_*` function.
-pub unsafe extern "C" fn vxh_encode_done(id: *const u8, id_len: usize, out: *mut CBuffer) -> bool {
+pub unsafe extern "C" fn vxh_encode_done(id: *const u8, id_len: usize, out: *mut CBuffer) -> bool { unsafe {
     if out.is_null() { return false }
     let r = catch_unwind(|| {
         let id = std::str::from_utf8(bytes(id, id_len)).ok()?;
@@ -174,43 +174,43 @@ pub unsafe extern "C" fn vxh_encode_done(id: *const u8, id_len: usize, out: *mut
         Ok(Some(b)) if !out.is_null() => { *out = b; true }
         _ => false,
     }
-}
+}}
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 /// # Safety
 /// Every pointer must be null or valid for the length passed alongside it, and any buffer or
 /// reply handed back must be freed exactly once with the matching `vxh_free_*` function.
-pub unsafe extern "C" fn vxh_decode_done(data: *const u8, len: usize, out: *mut CBuffer) -> bool {
+pub unsafe extern "C" fn vxh_decode_done(data: *const u8, len: usize, out: *mut CBuffer) -> bool { unsafe {
     if out.is_null() { return false }
     let r = catch_unwind(|| protocol::decode_done(bytes(data, len)).map(|s| into_buffer(s.into_bytes())));
     match r {
         Ok(Some(b)) if !out.is_null() => { *out = b; true }
         _ => false,
     }
-}
+}}
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 /// # Safety
 /// Every pointer must be null or valid for the length passed alongside it, and any buffer or
 /// reply handed back must be freed exactly once with the matching `vxh_free_*` function.
-pub unsafe extern "C" fn vxh_encode_ack(out: *mut CBuffer) -> bool {
+pub unsafe extern "C" fn vxh_encode_ack(out: *mut CBuffer) -> bool { unsafe {
     if out.is_null() { return false }
     let r = catch_unwind(|| into_buffer(protocol::encode_ack()));
     match r {
         Ok(b) if !out.is_null() => { *out = b; true }
         _ => false,
     }
-}
+}}
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 /// # Safety
 /// Every pointer must be null or valid for the length passed alongside it, and any buffer or
 /// reply handed back must be freed exactly once with the matching `vxh_free_*` function.
-pub unsafe extern "C" fn vxh_decode_ack(data: *const u8, len: usize) -> bool {
+pub unsafe extern "C" fn vxh_decode_ack(data: *const u8, len: usize) -> bool { unsafe {
     catch_unwind(|| protocol::decode_ack(bytes(data, len))).unwrap_or(false)
-}
+}}
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 /// # Safety
 /// Every pointer must be null or valid for the length passed alongside it, and any buffer or
 /// reply handed back must be freed exactly once with the matching `vxh_free_*` function.
@@ -218,11 +218,11 @@ pub unsafe extern "C" fn vxh_free_buffer(buf: CBuffer) {
     let _ = catch_unwind(|| free_buffer(buf));
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 /// # Safety
 /// Every pointer must be null or valid for the length passed alongside it, and any buffer or
 /// reply handed back must be freed exactly once with the matching `vxh_free_*` function.
-pub unsafe extern "C" fn vxh_free_reply(reply: CReply) {
+pub unsafe extern "C" fn vxh_free_reply(reply: CReply) { unsafe {
     let _ = catch_unwind(|| {
         if reply.modules.is_null() { return }
         let entries = Vec::from_raw_parts(reply.modules, reply.count, reply.count);
@@ -232,4 +232,4 @@ pub unsafe extern "C" fn vxh_free_reply(reply: CReply) {
             free_buffer(e.config);
         }
     });
-}
+}}

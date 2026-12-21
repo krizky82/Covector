@@ -7,7 +7,7 @@ pub const ERROR: i32 = 6;
 #[cfg(target_os = "android")]
 pub fn log(prio: i32, msg: &str) {
     use std::ffi::CString;
-    extern "C" {
+    unsafe extern "C" {
         fn __android_log_write(prio: i32, tag: *const std::os::raw::c_char, text: *const std::os::raw::c_char) -> i32;
     }
     // Interior NULs cannot occur in our messages, but never panic on one.

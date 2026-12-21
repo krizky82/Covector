@@ -201,15 +201,19 @@ mod tests {
             let t0 = now_ms();
             set_mtime_ms(&db, t0 - 10_000);
             let f = Fixture { dir, db, t0 };
-            f.write(&format!(
-                "VXS1\nt0 {}\nfile {} {}\nfile 0 {}/db-wal\n{}",
-                t0,
-                fs::metadata(&f.db).unwrap().ino(),
-                f.db.display(),
-                f.dir.display(),
-                apps
-            ));
+            f.write(&f.snapshot(apps));
             f
+        }
+        /// A complete snapshot body (header included) listing `apps`.
+        fn snapshot(&self, apps: &str) -> String {
+            format!(
+                "VXS1\nt0 {}\nfile {} {}\nfile 0 {}/db-wal\n{}",
+                self.t0,
+                fs::metadata(&self.db).unwrap().ino(),
+                self.db.display(),
+                self.dir.display(),
+                apps
+            )
         }
         fn write(&self, text: &str) {
             clear_cache();
@@ -259,7 +263,7 @@ mod tests {
     fn cached_snapshot_invalidates_when_rewritten() {
         let f = Fixture::new("app 0 com.a\n");
         assert!(!says_unscoped(&f.dir, "com.a", 0)); // warm the cache
-        f.write("app 0 com.other\n");
+        f.write(&f.snapshot("app 0 com.other\n"));
         assert!(says_unscoped(&f.dir, "com.a", 0));
     }
 

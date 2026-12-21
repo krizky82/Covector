@@ -29,13 +29,13 @@ struct RawImage {
 }
 
 impl RawImage {
-    unsafe fn bytes(self) -> &'static [u8] {
+    unsafe fn bytes(self) -> &'static [u8] { unsafe {
         if self.ptr.is_null() {
             &[]
         } else {
             std::slice::from_raw_parts(self.ptr, self.len)
         }
-    }
+    }}
 }
 
 #[derive(Clone, Copy)]
@@ -515,7 +515,7 @@ fn guard<T, F: FnOnce() -> T>(fallback: T, body: F) -> T {
 
 /// Parses an ELF64 image. The returned handle borrows `data`; the caller must free it before the
 /// mapped image goes away. A null result means the image could not be parsed safely.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn vxe_parse_image(data: *const c_void, len: usize) -> *mut c_void {
     guard(ptr::null_mut(), || {
         if data.is_null() {
@@ -532,8 +532,8 @@ pub unsafe extern "C" fn vxe_parse_image(data: *const c_void, len: usize) -> *mu
 }
 
 /// Merges the `.symtab` from a decompressed `.gnu_debugdata` image into an existing handle.
-#[no_mangle]
-pub unsafe extern "C" fn vxe_add_symtab(image: *mut c_void, data: *const c_void, len: usize) -> i32 {
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn vxe_add_symtab(image: *mut c_void, data: *const c_void, len: usize) -> i32 { unsafe {
     guard(0, || {
         if image.is_null() || data.is_null() {
             return 0;
@@ -545,14 +545,14 @@ pub unsafe extern "C" fn vxe_add_symtab(image: *mut c_void, data: *const c_void,
         };
         i32::from(parsed.add_symtab(raw))
     })
-}
+}}
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn vxe_symbol_offset(
     image: *const c_void,
     name: *const c_char,
     name_len: usize,
-) -> u64 {
+) -> u64 { unsafe {
     guard(0, || {
         if image.is_null() || name.is_null() {
             return 0;
@@ -560,14 +560,14 @@ pub unsafe extern "C" fn vxe_symbol_offset(
         let parsed = &*(image as *const ParsedElf);
         parsed.symbol_offset(std::slice::from_raw_parts(name as *const u8, name_len))
     })
-}
+}}
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn vxe_prefix_offset(
     image: *const c_void,
     prefix: *const c_char,
     prefix_len: usize,
-) -> u64 {
+) -> u64 { unsafe {
     guard(0, || {
         if image.is_null() || prefix.is_null() {
             return 0;
@@ -575,23 +575,23 @@ pub unsafe extern "C" fn vxe_prefix_offset(
         let parsed = &*(image as *const ParsedElf);
         parsed.prefix_offset(std::slice::from_raw_parts(prefix as *const u8, prefix_len))
     })
-}
+}}
 
-#[no_mangle]
-pub unsafe extern "C" fn vxe_bias(image: *const c_void) -> u64 {
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn vxe_bias(image: *const c_void) -> u64 { unsafe {
     guard(0, || {
         if image.is_null() {
             return 0;
         }
         (&*(image as *const ParsedElf)).bias
     })
-}
+}}
 
-#[no_mangle]
-pub unsafe extern "C" fn vxe_free_image(image: *mut c_void) {
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn vxe_free_image(image: *mut c_void) { unsafe {
     guard((), || {
         if !image.is_null() {
             drop(Box::from_raw(image as *mut ParsedElf));
         }
     })
-}
+}}
