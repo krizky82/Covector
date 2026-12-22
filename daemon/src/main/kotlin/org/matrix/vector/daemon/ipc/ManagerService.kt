@@ -113,7 +113,9 @@ object ManagerService : IManagerService.Stub() {
         binder.unlinkToDeath(this, 0)
         activityManager?.unbindService(connection)
       }
-      ManagerService.guard = null
+      if (ManagerService.guard === this) {
+        ManagerService.guard = null
+      }
     }
   }
 
@@ -625,13 +627,15 @@ object ManagerService : IManagerService.Stub() {
   }
 
   override fun getHyperOSRuntimeState(): Int {
-    if (HyosSocketServer.listening) runCatching { HyosModules.ensureScopeSnapshot() }
+    val runtimePresent = HyosRuntimeStatus.isRuntimePresent()
+    if (runtimePresent && HyosSocketServer.listening) runCatching { HyosModules.ensureScopeSnapshot() }
     return HyosRuntimeStatus.stateOf(
           attempted = HyosSocketServer.startAttempted,
           listening = HyosSocketServer.listening,
           failed = HyosSocketServer.failed,
           snapshotValid = HyosSocketServer.snapshotValid,
           tokenReady = HyosProtocol.token != HyosProtocol.DEFAULT_TOKEN,
+          runtimePresent = runtimePresent,
       )
   }
 

@@ -28,6 +28,11 @@ fun main() {
     check(HyosRuntimeStatus.stateOf(true, true, false, true, false) == HyosRuntimeStatus.DISABLED)
   }
 
+  test("a missing HyperOS runtime disables the feature even when token is ready") {
+    check(HyosRuntimeStatus.stateOf(true, true, false, true, true, false) == HyosRuntimeStatus.DISABLED)
+    check(HyosRuntimeStatus.stateOf(false, false, false, false, true, false) == HyosRuntimeStatus.DISABLED)
+  }
+
   var failed = 0
   for ((name, body) in tests) {
     try {

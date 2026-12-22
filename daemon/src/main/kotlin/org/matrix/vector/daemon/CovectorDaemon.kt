@@ -117,19 +117,25 @@ object CovectorDaemon {
 
     // Start Environmental Daemons
     LogcatMonitor.start() // loads the native library that carries the install-time token
+    val hyosRuntimePresent = org.matrix.vector.daemon.env.HyosRuntimeStatus.isRuntimePresent()
     val hyosReady =
-        runCatching {
-              HyosProtocol.configure(Dex2OatServer.installedToken())
-              HyosProtocol.token != HyosProtocol.DEFAULT_TOKEN
-            }
-            .getOrDefault(false)
-    if (!hyosReady) Log.w(TAG, "Install token unavailable; HyperOS runtime stays disabled")
+        hyosRuntimePresent &&
+            runCatching {
+                  HyosProtocol.configure(Dex2OatServer.installedToken())
+                  HyosProtocol.token != HyosProtocol.DEFAULT_TOKEN
+                }
+                .getOrDefault(false)
+    when {
+      !hyosRuntimePresent -> Log.i(TAG, "HyperOS runtime not present; HyperOS native modules disabled")
+      !hyosReady -> Log.w(TAG, "Install token unavailable; HyperOS runtime stays disabled")
+    }
     // Mounting the dex2oat wrappers is not needed to serve binder or socket clients; doing it on
     // the main thread only delays framework injection.
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) scope.launch { Dex2OatServer.start() }
     CliSocketServer.start()
     // Optional: HyperOS native modules. Never listen on the placeholder path when the companion
-    // uses the patched one; that would make every load fail with no clear cause.
+    // uses the patched one; that would make every load fail with no clear cause. Skip entirely on
+    // non-HyperOS ROMs so normal Xposed features are unaffected but Hyos is not reported active.
     if (hyosReady) {
       runCatching { HyosSocketServer.start() }
           .onFailure { Log.e(TAG, "Failed to start the HyperOS module server", it) }
