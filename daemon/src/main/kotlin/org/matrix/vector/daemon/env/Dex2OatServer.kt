@@ -125,19 +125,26 @@ object Dex2OatServer {
   }
 
   init {
-    // Android 10 vs 11+ path differences
-    if (Build.VERSION.SDK_INT == Build.VERSION_CODES.Q) {
-      checkAndAddDex2Oat("/apex/com.android.runtime/bin/dex2oat")
-      checkAndAddDex2Oat("/apex/com.android.runtime/bin/dex2oatd")
-      checkAndAddDex2Oat("/apex/com.android.runtime/bin/dex2oat64")
-      checkAndAddDex2Oat("/apex/com.android.runtime/bin/dex2oatd64")
-    } else {
-      checkAndAddDex2Oat("/apex/com.android.art/bin/dex2oat32")
-      checkAndAddDex2Oat("/apex/com.android.art/bin/dex2oatd32")
-      checkAndAddDex2Oat("/apex/com.android.art/bin/dex2oat64")
-      checkAndAddDex2Oat("/apex/com.android.art/bin/dex2oatd64")
-    }
+    // Android 10 (Q) keeps dex2oat in the runtime APEX with unsuffixed names; Android 11+ uses the
+    // ART APEX with explicit 32/64 suffixes. Newer releases (incl. Android 18) are expected to keep
+    // the ART APEX layout; add a new branch only if a release changes names/locations.
+    val dex2oatCandidates =
+        if (Build.VERSION.SDK_INT == Build.VERSION_CODES.Q) {
+          listOf(
+              "/apex/com.android.runtime/bin/dex2oat",
+              "/apex/com.android.runtime/bin/dex2oatd",
+              "/apex/com.android.runtime/bin/dex2oat64",
+              "/apex/com.android.runtime/bin/dex2oatd64")
+        } else {
+          listOf(
+              "/apex/com.android.art/bin/dex2oat32",
+              "/apex/com.android.art/bin/dex2oatd32",
+              "/apex/com.android.art/bin/dex2oat64",
+              "/apex/com.android.art/bin/dex2oatd64")
+        }
+    for (path in dex2oatCandidates) checkAndAddDex2Oat(path)
 
+    // Wrapper/helper fds served to the dex2oat wrapper over the socket.
     openDex2oat(4, "/data/adb/modules/zygisk_covector/bin/liboat_hook32.so")
     openDex2oat(5, "/data/adb/modules/zygisk_covector/bin/liboat_hook64.so")
   }

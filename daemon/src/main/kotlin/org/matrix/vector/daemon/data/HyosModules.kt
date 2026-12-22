@@ -129,18 +129,20 @@ object HyosModules {
     if (!scope.isFile) return emptySet()
     val apps =
         runCatching {
-              scope.readLines().mapNotNull { line ->
-                val parts = line.split(' ')
-                if (parts.size == 3 && parts[0] == "app") {
-                  parts[2] to (parts[1].toIntOrNull() ?: return@mapNotNull null)
-                } else null
+              scope.useLines { lines ->
+                lines.mapNotNull { line ->
+                  val parts = line.split(' ')
+                  if (parts.size == 3 && parts[0] == "app") {
+                    parts[2] to (parts[1].toIntOrNull() ?: return@mapNotNull null)
+                  } else null
+                }.toList()
               }
             }
-            .getOrNull() ?: return emptySet()
+            .getOrDefault(emptyList())
     return apps
+        .asSequence()
         .filter { (pkg, user) -> scopedFor(pkg, user).isNotEmpty() }
-        .map { (pkg, user) -> "$pkg:$user" }
-        .toSet()
+        .mapTo(linkedSetOf()) { (pkg, user) -> "$pkg:$user" }
   }
 
   /** Number of apps in a currently valid snapshot, or -1 when it is absent or stale. */
