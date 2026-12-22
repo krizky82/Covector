@@ -1,5 +1,7 @@
 package org.matrix.vector.manager.ui.screens.home
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import org.matrix.vector.manager.data.repository.LaunchShortcut
 import org.matrix.vector.manager.data.repository.ManagerInstallStep
 import android.os.Build
@@ -27,6 +29,11 @@ enum class HealthIssue {
     Dex2oatWrapperBroken,
 }
 
+
+
+private fun hyperOsRuntimePresent(): Boolean =
+    java.io.File("/system_ext/bin/hyos_spawner").exists() ||
+        java.io.File("/system/bin/hyos_spawner").exists()
 data class FrameworkStatus(
     val state: FrameworkState = FrameworkState.Checking,
     val versionName: String? = null,
@@ -162,9 +169,6 @@ data class DeviceInfo(
 class HomeViewModel(
     private val daemon: DaemonClient,
 ) : ViewModel() {
-
-    val openLinksExternally: StateFlow<Boolean> = ServiceLocator.settings.openLinksExternally
-
 
     private val _status = MutableStateFlow(FrameworkStatus())
     val status: StateFlow<FrameworkStatus> = _status.asStateFlow()
@@ -319,21 +323,49 @@ class HomeViewModel(
             return
         }
 
-        val versionName = daemon.getFrameworkVersionName().getOrNull()
-        val commit = daemon.getBuildStamp().getOrNull()
-        val versionCode =
-            daemon
-                .getFrameworkVersionCode()
-                .onFailure { e ->
-                    logW("status: framework version code unavailable, update check skipped", e)
+        // Run independent daemon binder reads concurrently instead of sequentially.
+        val (versionName, commit, versionCode, api, sepolicyResult, systemServerResult, dex2oat, inliningDisabled, hyosState) =
+            coroutineScope {
+                val versionNameDef = async { daemon.getFrameworkVersionName().getOrNull() }
+                val commitDef = async { daemon.getBuildStamp().getOrNull() }
+                val versionCodeDef = async {
+                    daemon
+                        .getFrameworkVersionCode()
+                        .onFailure { e ->
+                            logW("status: framework version code unavailable, update check skipped", e)
+                        }
+                        .getOrDefault(0L)
                 }
-                .getOrDefault(0L)
-        val api = daemon.getLibxposedApiVersion().getOrNull()
+                val apiDef = async { daemon.getLibxposedApiVersion().getOrNull() }
+                val sepolicyDef = async { daemon.isSepolicyLoaded() }
+                val systemServerDef = async { daemon.isSystemServerAttached() }
+                val dex2oatDef = async {
+                    daemon.getDex2OatWrapperState().getOrDefault(IManagerService.DEX2OAT_OK)
+                }
+                val inliningDisabledDef = async {
+                    daemon.isDex2OatInliningDisabled().getOrDefault(true)
+                }
+                val hyosStateDef = async {
+                    val raw = daemon.getHyperOSRuntimeState().getOrDefault(IManagerService.HYOS_UNAVAILABLE)
+                    if (raw == IManagerService.HYOS_READY && !hyperOsRuntimePresent()) {
+                        IManagerService.HYOS_DISABLED
+                    } else {
+                        raw
+                    }
+                }
+                StatusReads(
+                    versionNameDef.await(),
+                    commitDef.await(),
+                    versionCodeDef.await(),
+                    apiDef.await(),
+                    sepolicyDef.await(),
+                    systemServerDef.await(),
+                    dex2oatDef.await(),
+                    inliningDisabledDef.await(),
+                    hyosStateDef.await(),
+                )
+            }
 
-        // One line for both, because they fail together on a wedged binder and only these two
-        // defaults synthesise a red HealthIssue card.
-        val sepolicyResult = daemon.isSepolicyLoaded()
-        val systemServerResult = daemon.isSystemServerAttached()
         val healthFailure = sepolicyResult.exceptionOrNull() ?: systemServerResult.exceptionOrNull()
         if (healthFailure != null && healthFailure !is CancellationException) {
             logW(
@@ -344,9 +376,6 @@ class HomeViewModel(
         }
         val sepolicy = sepolicyResult.getOrDefault(false)
         val systemServer = systemServerResult.getOrDefault(false)
-        val dex2oat = daemon.getDex2OatWrapperState().getOrDefault(IManagerService.DEX2OAT_OK)
-        val inliningDisabled = daemon.isDex2OatInliningDisabled().getOrDefault(true)
-        val hyosState = daemon.getHyperOSRuntimeState().getOrDefault(IManagerService.HYOS_UNAVAILABLE)
         val hyosScopedApps =
             if (hyosState == IManagerService.HYOS_READY) {
               daemon.getHyperOSScopedAppCount().getOrDefault(-1)
@@ -462,6 +491,18 @@ class HomeViewModel(
     }
 
     companion object {
+        private data class StatusReads(
+            val versionName: String?,
+            val commit: String?,
+            val versionCode: Long,
+            val api: Int?,
+            val sepolicyResult: Result<Boolean>,
+            val systemServerResult: Result<Boolean>,
+            val dex2oat: Int,
+            val inliningDisabled: Boolean,
+            val hyosState: Int,
+        )
+
         val Factory =
             object : ViewModelProvider.Factory {
                 @Suppress("UNCHECKED_CAST")
