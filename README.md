@@ -86,8 +86,7 @@ Because module hooks run in memory without modifying APKs on disk, changes remai
 
 #### 6. Toolchain Uplift & Clang 24 Compatibility
 * Uplifted build stack to **Gradle 9.9.4**, **Kotlin 2.5.0**, **Compose BOM 2026.12.00**, and **Rust 2024**.
-* Scoped `#pragma clang diagnostic ignored "-Wreturn-type"` around the `[[gnu::naked]]` x86 trampoline lambda in `external/lsplant` (`class_linker.cxx`) for **Clang 24** compatibility.
-  > **Note:** That commit (`b725548`) currently lives in the local `external/lsplant` submodule. If cloning fresh on Clang 24, apply the same pragma or point `external/lsplant` to a fork containing that commit.
+* Scoped `#pragma clang diagnostic ignored "-Wreturn-type"` around the `[[gnu::naked]]` x86 trampoline lambda in `external/lsplant` (`class_linker.cxx`, commit [`b725548`](https://github.com/krizky82/LSPlant/commit/b725548) on [krizky82/LSPlant](https://github.com/krizky82/LSPlant)) for **Clang 24** compatibility.
 
 ---
 
