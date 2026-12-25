@@ -2,5 +2,5 @@ id=zygisk_covector
 name=Covector
 version=${versionName} (${versionCode}-${versionHash})
 versionCode=${versionCode}
-author=JingMatrix
-description=Covector: a modern, Xposed-compatible framework for Android application hooking. (Android 8.1 ~ 17, arm64 only)
+author=Kiki Rizky
+description=Covector: a modern Xposed-compatible & HyperOS native runtime framework (personal fork of Vector). (Android 8.1 ~ 17, arm64 only)
