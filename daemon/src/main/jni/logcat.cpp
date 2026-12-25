@@ -97,6 +97,8 @@ private:
 size_t Logcat::FastWrite(const AndroidLogEntry& entry, int fd) {
     if (fd < 0) return 0;
 
+    // Leaves room in meta_buf for the ids and the closing "] ".
+    constexpr size_t kMaxTagLen = 48;
     char time_buf[32], meta_buf[96];
     struct tm tm_info;
     time_t sec = entry.tv_sec;
@@ -106,8 +108,10 @@ size_t Logcat::FastWrite(const AndroidLogEntry& entry, int fd) {
     size_t t_len = strftime(time_buf, sizeof(time_buf), "%Y-%m-%dT%H:%M:%S", &tm_info);
     int m_len = snprintf(meta_buf, sizeof(meta_buf), ".%03ld %8d:%6d:%6d %c/%-15.*s ] ",
                          entry.tv_nsec / 1000000, entry.uid, entry.pid, entry.tid,
-                         kLogChar[entry.priority > ANDROID_LOG_SILENT ? ANDROID_LOG_SILENT : entry.priority],
-                         (int)entry.tagLen, entry.tag);
+                         kLogChar[std::clamp<int>(entry.priority, 0, ANDROID_LOG_SILENT)],
+                         (int)std::min<size_t>(entry.tagLen, kMaxTagLen), entry.tag);
+    // snprintf returns the length it wanted, not the one it wrote.
+    m_len = std::clamp<int>(m_len, 0, sizeof(meta_buf) - 1);
 
     // Ensure line has a trailing newline
     bool add_nl = (entry.messageLen == 0 || entry.message[entry.messageLen - 1] != '\n');
