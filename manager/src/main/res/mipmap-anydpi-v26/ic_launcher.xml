@@ -1,14 +1,10 @@
 <?xml version="1.0" encoding="utf-8"?>
 <adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">
     <background android:drawable="@color/ic_launcher_bg" />
-    <foreground>
-        <inset
-            android:drawable="@drawable/ic_winged_victory"
-            android:inset="25%" />
-    </foreground>
+    <foreground android:drawable="@drawable/ic_covector_launcher_img" />
     <monochrome>
         <inset
-            android:drawable="@drawable/ic_statue_monochrome"
-            android:inset="25%" />
+            android:drawable="@drawable/ic_covector_monochrome"
+            android:inset="16%" />
     </monochrome>
 </adaptive-icon>

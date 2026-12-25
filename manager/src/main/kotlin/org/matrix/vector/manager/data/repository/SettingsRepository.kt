@@ -41,6 +41,22 @@ class SettingsRepository(context: Context) : StoreSettings, NetworkSettings {
     private val _amoledBlack = MutableStateFlow(prefs.getBoolean("amoled_black", false))
     val amoledBlack: StateFlow<Boolean> = _amoledBlack.asStateFlow()
 
+    private val _heroBgStyle = MutableStateFlow(prefs.getString("hero_bg_style", "primary") ?: "primary")
+    val heroBgStyle: StateFlow<String> = _heroBgStyle.asStateFlow()
+
+    fun setHeroBgStyle(style: String) {
+        prefs.edit().putString("hero_bg_style", style).apply()
+        _heroBgStyle.value = style
+    }
+
+    private val _appBgStyle = MutableStateFlow(prefs.getString("app_bg_style", "default") ?: "default")
+    val appBgStyle: StateFlow<String> = _appBgStyle.asStateFlow()
+
+    fun setAppBgStyle(style: String) {
+        prefs.edit().putString("app_bg_style", style).apply()
+        _appBgStyle.value = style
+    }
+
     /**
      * The colour every other colour is derived from, when dynamic colour is off.
      *

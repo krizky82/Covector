@@ -12,7 +12,17 @@ import androidx.compose.material3.rememberBottomSheetState
 import org.matrix.vector.ui.ChoiceRow
 import org.matrix.vector.ui.ScrollingLabel
 import org.matrix.vector.ui.SheetHeading
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.rounded.Translate
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.text.font.FontWeight
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.launch
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -145,7 +155,8 @@ fun RepoScreen(
                 LazyColumn(
                     state = listState,
                     modifier = Modifier.fillMaxSize(),
-                    contentPadding = PaddingValues(bottom = 20.dp),
+                    contentPadding = PaddingValues(top = 6.dp, bottom = 112.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     if (entries.isEmpty()) {
                         // Inside the list rather than beside it: an empty Box has nothing to
@@ -160,8 +171,11 @@ fun RepoScreen(
                         }
                     } else {
                         items(entries, key = { it.module.name }) { entry ->
-                            StoreRow(entry = entry, onClick = { onModuleClick(entry.module.name) })
-                            HorizontalDivider(color = MaterialTheme.colorScheme.surfaceVariant)
+                            StoreRow(
+                                entry = entry,
+                                onClick = { onModuleClick(entry.module.name) },
+                                modifier = Modifier.padding(horizontal = 14.dp),
+                            )
                         }
                     }
                 }
@@ -364,51 +378,142 @@ private fun StoreFilterSheet(
 }
 
 /**
- * A module, as a row.
- *
- * No card, matching the Modules list: what distinguishes rows here is state, and painting each one
- * as a block of colour makes state harder to read rather than easier. The two facts the list exists
- * to answer — *do I already have this* and *is mine out of date* — are on the last line, so they
- * line up down the page and can be skimmed without reading a single description.
+ * A module in the store as a modern, proportional rounded card with an inline
+ * Translate button for its title and description.
  */
 @Composable
-private fun StoreRow(entry: StoreEntry, onClick: () -> Unit) {
+private fun StoreRow(
+    entry: StoreEntry,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
     val module = entry.module
     val colors = MaterialTheme.colorScheme
+    val locale = currentLocale()
+    val targetLang = locale.language.ifBlank { "en" }
+    val scope = rememberCoroutineScope()
+
+    var translatedTitle by remember(module.name, targetLang) { mutableStateOf<String?>(null) }
+    var translatedSummary by remember(module.name, targetLang) { mutableStateOf<String?>(null) }
+    var showTranslated by remember(module.name, targetLang) { mutableStateOf(false) }
+    var translating by remember(module.name, targetLang) { mutableStateOf(false) }
+    var translateFailed by remember(module.name, targetLang) { mutableStateOf(false) }
+
+    val displayTitle = if (showTranslated) translatedTitle ?: module.title else module.title
+    val displaySummary =
+        if (showTranslated) translatedSummary ?: module.summary.orEmpty()
+        else module.summary.orEmpty()
 
     Column(
         modifier =
-            Modifier.fillMaxWidth()
+            modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(18.dp))
+                .background(colors.surfaceContainer)
                 .clickable(onClick = onClick)
-                .padding(horizontal = 20.dp, vertical = 12.dp)
+                .padding(horizontal = 14.dp, vertical = 12.dp)
     ) {
-        Text(
-            text = module.title,
-            style = MaterialTheme.typography.titleMedium,
-            maxLines = 2,
-            overflow = TextOverflow.Ellipsis,
-        )
-        Text(
-            // An identifier, so monospaced — the type rules exist for exactly this.
-            text = module.name,
-            style = Mono,
-            color = colors.onSurfaceVariant,
-        )
-        if (!module.summary.isNullOrBlank()) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.Top,
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = displayTitle,
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    text = module.name,
+                    style = Mono,
+                    color = colors.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            Spacer(Modifier.width(8.dp))
+            Box(
+                modifier =
+                    Modifier.size(32.dp)
+                        .clip(CircleShape)
+                        .background(
+                            if (showTranslated) colors.primaryContainer
+                            else colors.surfaceContainerHigh
+                        )
+                        .clickable(enabled = !translating) {
+                            if (showTranslated) {
+                                showTranslated = false
+                            } else if (translatedTitle != null || translatedSummary != null) {
+                                showTranslated = true
+                            } else {
+                                translating = true
+                                translateFailed = false
+                                scope.launch {
+                                    val (tRes, sRes) = coroutineScope {
+                                        val t = async { StoreTranslator.translate(module.title, targetLang) }
+                                        val s = async {
+                                            module.summary
+                                                ?.takeIf { it.isNotBlank() }
+                                                ?.let { StoreTranslator.translate(it, targetLang) }
+                                                ?: Result.success("")
+                                        }
+                                        t.await() to s.await()
+                                    }
+                                    val tOk = tRes.getOrNull()
+                                    val sOk = sRes.getOrNull()
+                                    if (tOk != null || sOk != null) {
+                                        translatedTitle = tOk
+                                        translatedSummary = sOk?.takeIf { it.isNotBlank() }
+                                        showTranslated = true
+                                    } else {
+                                        translateFailed = true
+                                    }
+                                    translating = false
+                                }
+                            }
+                        },
+                contentAlignment = Alignment.Center,
+            ) {
+                if (translating) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(15.dp),
+                        strokeWidth = 2.dp,
+                        color = colors.primary,
+                    )
+                } else {
+                    Icon(
+                        imageVector = Icons.Rounded.Translate,
+                        contentDescription =
+                            stringResource(
+                                if (showTranslated) R.string.store_show_original
+                                else R.string.store_translate
+                            ),
+                        modifier = Modifier.size(16.dp),
+                        tint =
+                            when {
+                                translateFailed -> colors.error
+                                showTranslated -> colors.onPrimaryContainer
+                                else -> colors.onSurfaceVariant
+                            },
+                    )
+                }
+            }
+        }
+        if (displaySummary.isNotBlank()) {
             Spacer(Modifier.height(6.dp))
             Text(
-                text = module.summary.orEmpty(),
-                style = MaterialTheme.typography.bodyMedium,
+                text = displaySummary,
+                style = MaterialTheme.typography.bodySmall,
                 color = colors.onSurfaceVariant,
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
             )
         }
 
-        Spacer(Modifier.height(8.dp))
+        Spacer(Modifier.height(10.dp))
         Row(verticalAlignment = Alignment.CenterVertically) {
-            // An icon as well as a colour on both badges: under Material You the wallpaper owns
-            // the hues, so no state may be distinguishable by colour alone.
             when {
                 entry.upgradable ->
                     RowBadge(
@@ -420,10 +525,6 @@ private fun StoreRow(entry: StoreEntry, onClick: () -> Unit) {
                                 entry.latest?.versionName.orEmpty(),
                             ),
                         tint = colors.primary,
-                        // The version name in this badge is the publisher's, and can be
-                        // longer than the row. It takes what is left after the date rather
-                        // than the other way round: the date is a fixed handful of
-                        // characters and the badge is not.
                         modifier = Modifier.weight(1f, fill = false),
                     )
                 entry.installed != null ->
@@ -433,12 +534,14 @@ private fun StoreRow(entry: StoreEntry, onClick: () -> Unit) {
                         tint = colors.onSurfaceVariant,
                     )
             }
-            module.latestReleaseTime.asRepositoryDate(currentLocale())?.let { date ->
-                if (entry.installed != null) Spacer(Modifier.width(10.dp))
+            module.latestReleaseTime.asRepositoryDate(locale)?.let { date ->
+                if (entry.installed != null || entry.upgradable) Spacer(Modifier.width(10.dp))
                 Text(
                     text = stringResource(R.string.store_updated_on, date),
                     style = MaterialTheme.typography.labelSmall,
                     color = colors.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
                 )
             }
         }

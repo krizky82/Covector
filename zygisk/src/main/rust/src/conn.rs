@@ -387,15 +387,15 @@ pub fn serve_connection(app: RawFd, env: &Env, uid: u32, pid: i32) {
     let mut kept_ids: Vec<String> = Vec::new();
     let written_ms = (env.now_ms)(); // one timestamp for the whole run
     for (m, fd) in mods.into_iter().zip(lib_fds) {
-        if m.lib_offset == 0 {
-            // A memfd copy; an APK fd keeps its own label.
-            label_lib(env, fd.as_raw_fd(), &m.id);
-        }
         if !safe_component(&m.id)
             || state::path_exists(&state::disabled_path(&env.state_dir, pkg, &m.id))
             || !state::write_sentinel(&env.state_dir, pkg, &m.id, pid, written_ms, kept_ids.len())
         {
             continue; // `fd` closes here
+        }
+        if m.lib_offset == 0 {
+            // A memfd copy; an APK fd keeps its own label.
+            label_lib(env, fd.as_raw_fd(), &m.id);
         }
         kept_ids.push(m.id.clone());
         kept_fds.push(fd);

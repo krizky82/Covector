@@ -49,6 +49,7 @@ import androidx.compose.material.icons.rounded.Language
 import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material.icons.rounded.Today
 import androidx.compose.material.icons.rounded.TrackChanges
+import androidx.compose.material.icons.rounded.Translate
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -68,6 +69,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -92,6 +94,8 @@ import java.util.Locale
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
 
 /**
@@ -145,13 +149,36 @@ fun RepoDetailsScreen(
     // from, and picking an older release from the list must not silence the newest one.
     var confirming by remember { mutableStateOf<Pair<Release, ReleaseAsset>?>(null) }
 
+    val targetLang = LocalConfiguration.current.locales[0].language.ifBlank { "en" }
+    val translateScope = rememberCoroutineScope()
+    var translatedTitle by remember(packageName, targetLang) { mutableStateOf<String?>(null) }
+    var translatedSummary by remember(packageName, targetLang) { mutableStateOf<String?>(null) }
+    var translatedReadme by remember(packageName, targetLang, state.module?.readmeHTML) { mutableStateOf<String?>(null) }
+    var showTranslated by remember(packageName, targetLang) { mutableStateOf(false) }
+    var translating by remember(packageName, targetLang) { mutableStateOf(false) }
+    var translateFailed by remember(packageName, targetLang) { mutableStateOf(false) }
+
+    // If the user toggled Translate before readmeHTML finished loading, translate it on arrival.
+    val currentReadme = state.module?.readmeHTML
+    LaunchedEffect(showTranslated, currentReadme) {
+        if (showTranslated && translatedReadme == null && !currentReadme.isNullOrBlank()) {
+            translating = true
+            StoreTranslator.translateHtml(currentReadme, targetLang)
+                .onSuccess { translatedReadme = it }
+                .onFailure { translateFailed = true }
+            translating = false
+        }
+    }
+
     Scaffold(
         topBar = {
             TopAppBar(
                 title = {
                     Column {
                         Text(
-                            text = state.module?.title ?: packageName,
+                            text =
+                                if (showTranslated) translatedTitle ?: state.module?.title ?: packageName
+                                else state.module?.title ?: packageName,
                             style = MaterialTheme.typography.titleMedium,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
@@ -173,6 +200,71 @@ fun RepoDetailsScreen(
                 },
                 actions = {
                     state.module?.let { module ->
+                        IconButton(
+                            enabled = !translating,
+                            onClick = {
+                                if (showTranslated) {
+                                    showTranslated = false
+                                } else if (translatedTitle != null ||
+                                    translatedReadme != null ||
+                                    translatedSummary != null
+                                ) {
+                                    showTranslated = true
+                                } else {
+                                    translating = true
+                                    translateFailed = false
+                                    translateScope.launch {
+                                        val (tOk, sOk, rOk) = coroutineScope {
+                                            val titleDef = async {
+                                                StoreTranslator.translate(module.title, targetLang).getOrNull()
+                                            }
+                                            val summaryDef = async {
+                                                module.summary
+                                                    ?.takeIf { it.isNotBlank() }
+                                                    ?.let { StoreTranslator.translate(it, targetLang).getOrNull() }
+                                            }
+                                            val readmeDef = async {
+                                                module.readmeHTML
+                                                    ?.takeIf { it.isNotBlank() }
+                                                    ?.let { StoreTranslator.translateHtml(it, targetLang).getOrNull() }
+                                            }
+                                            Triple(titleDef.await(), summaryDef.await(), readmeDef.await())
+                                        }
+                                        if (tOk != null || sOk != null || rOk != null) {
+                                            translatedTitle = tOk
+                                            translatedSummary = sOk
+                                            translatedReadme = rOk
+                                            showTranslated = true
+                                        } else {
+                                            translateFailed = true
+                                        }
+                                        translating = false
+                                    }
+                                }
+                            },
+                        ) {
+                            if (translating) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(18.dp),
+                                    strokeWidth = 2.dp,
+                                )
+                            } else {
+                                Icon(
+                                    Icons.Rounded.Translate,
+                                    contentDescription =
+                                        stringResource(
+                                            if (showTranslated) UiR.string.store_show_original
+                                            else UiR.string.store_translate
+                                        ),
+                                    tint =
+                                        when {
+                                            translateFailed -> MaterialTheme.colorScheme.error
+                                            showTranslated -> MaterialTheme.colorScheme.primary
+                                            else -> MaterialTheme.colorScheme.onSurfaceVariant
+                                        },
+                                )
+                            }
+                        }
                         IconButton(onClick = { onOpenUrl(module.repoUrl) }) {
                             Icon(
                                 Icons.AutoMirrored.Rounded.OpenInNew,
@@ -289,6 +381,7 @@ fun RepoDetailsScreen(
                     0 ->
                         ReadmeTab(
                             module = module,
+                            readmeOverride = if (showTranslated) translatedReadme else null,
                             fetch = state.fetch,
                             onRetry = viewModel::fetchDetails,
                             onOpenUrl = onOpenUrl,
@@ -310,6 +403,7 @@ fun RepoDetailsScreen(
                     else ->
                         InformationTab(
                             module = module,
+                            summaryOverride = if (showTranslated) translatedSummary else null,
                             listState = informationScroll,
                             installedScope = installedScope,
                             installedIsLegacy = installedIsLegacy,
@@ -490,13 +584,14 @@ private fun InstallBar(
 @Composable
 private fun ReadmeTab(
     module: OnlineModule,
+    readmeOverride: String?,
     fetch: DetailFetch,
     onRetry: () -> Unit,
     onOpenUrl: (String) -> Unit,
     fetchSubresource: ((android.webkit.WebResourceRequest) -> android.webkit.WebResourceResponse?)?,
     contextForWebView: ((android.content.Context, Boolean) -> android.content.Context)?,
 ) {
-    val readme = module.readmeHTML
+    val readme = readmeOverride ?: module.readmeHTML
     when {
         !readme.isNullOrBlank() ->
             StoreHtmlPane(
@@ -772,6 +867,7 @@ private fun ReleaseBadge(text: String, container: Color, content: Color) {
 @Composable
 private fun InformationTab(
     module: OnlineModule,
+    summaryOverride: String?,
     listState: LazyListState,
     /** What the copy on this device declares, when the catalogue declares nothing. */
     installedScope: List<String>,
@@ -787,7 +883,7 @@ private fun InformationTab(
                 InfoRow(
                     icon = Icons.Rounded.Code,
                     label = stringResource(UiR.string.store_info_summary),
-                    value = module.summary.orEmpty(),
+                    value = summaryOverride ?: module.summary.orEmpty(),
                 )
             }
         }

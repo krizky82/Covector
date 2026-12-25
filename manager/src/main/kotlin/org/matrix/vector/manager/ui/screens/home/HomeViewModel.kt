@@ -31,9 +31,6 @@ enum class HealthIssue {
 
 
 
-private fun hyperOsRuntimePresent(): Boolean =
-    java.io.File("/system_ext/bin/hyos_spawner").exists() ||
-        java.io.File("/system/bin/hyos_spawner").exists()
 data class FrameworkStatus(
     val state: FrameworkState = FrameworkState.Checking,
     val versionName: String? = null,
@@ -346,12 +343,7 @@ class HomeViewModel(
                     daemon.isDex2OatInliningDisabled().getOrDefault(true)
                 }
                 val hyosStateDef = async {
-                    val raw = daemon.getHyperOSRuntimeState().getOrDefault(IManagerService.HYOS_UNAVAILABLE)
-                    if (raw == IManagerService.HYOS_READY && !hyperOsRuntimePresent()) {
-                        IManagerService.HYOS_DISABLED
-                    } else {
-                        raw
-                    }
+                    daemon.getHyperOSRuntimeState().getOrDefault(IManagerService.HYOS_UNAVAILABLE)
                 }
                 StatusReads(
                     versionNameDef.await(),

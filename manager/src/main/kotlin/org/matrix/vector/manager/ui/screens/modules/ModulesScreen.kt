@@ -411,7 +411,7 @@ fun ModulesScreen(
 
                 LazyColumn(
                     modifier = Modifier.fillMaxSize(),
-                    contentPadding = PaddingValues(top = 4.dp, bottom = 20.dp),
+                    contentPadding = PaddingValues(top = 6.dp, bottom = 112.dp),
                 ) {
                     item(key = "updates") {
                         UpdateLine(
@@ -950,12 +950,6 @@ private fun androidx.compose.foundation.lazy.LazyListScope.moduleRows(
             onOpenStore = { onOpenStore(module.packageName) },
             onSelect = { onSelect(module) },
             onAction = onAction,
-        )
-        // Inset from both ends. A full-bleed rule cuts the list into slabs; a short one reads as
-        // a breath between rows, which is all it is for.
-        HorizontalDivider(
-            modifier = Modifier.padding(start = 108.dp, end = 32.dp),
-            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f),
         )
     }
 }

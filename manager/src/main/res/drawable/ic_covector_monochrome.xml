@@ -1,0 +1,35 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Android 13+ themed monochrome icon matching the Covector folded-ribbon emblem. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+
+    <group
+        android:pivotX="12"
+        android:pivotY="12"
+        android:scaleX="0.88"
+        android:scaleY="0.88">
+        <!-- Upper ribbon bar slanting down-right -->
+        <path
+            android:fillColor="#FFFFFFFF"
+            android:pathData="M6.4,3.4 C6.4,2.85 6.95,2.5 7.45,2.75 L17.4,7.45 C17.9,7.7 17.95,8.38 17.5,8.7 L15.5,10.1 C15.18,10.32 14.76,10.35 14.42,10.17 L6.95,6.45 C6.62,6.28 6.4,5.94 6.4,5.56 Z" />
+
+        <!-- Middle interlocking folded ribbon -->
+        <path
+            android:fillColor="#FFFFFFFF"
+            android:pathData="M14.3,9.2 L16.25,10.15 C16.55,10.3 16.55,10.72 16.25,10.87 L8.7,14.5 C8.28,14.7 7.8,14.4 7.8,13.94 L7.8,12.2 C7.8,11.82 8.02,11.48 8.36,11.31 Z" />
+
+        <!-- Lower left vertical fold connecting middle ribbon to bottom bar -->
+        <path
+            android:fillAlpha="0.72"
+            android:fillColor="#FFFFFFFF"
+            android:pathData="M6.4,10.4 L8.6,11.5 L8.6,15.3 L6.4,14.2 Z" />
+
+        <!-- Lower ribbon bar slanting up-right -->
+        <path
+            android:fillColor="#FFFFFFFF"
+            android:pathData="M6.4,18.44 C6.4,18.06 6.62,17.72 6.95,17.55 L14.42,13.83 C14.76,13.65 15.18,13.68 15.5,13.9 L17.5,15.3 C17.95,15.62 17.9,16.3 17.4,16.55 L7.45,21.25 C6.95,21.5 6.4,21.15 6.4,20.6 Z" />
+    </group>
+</vector>

@@ -158,7 +158,16 @@ object SystemServerService : Binder(), IBinder.DeathRecipient {
       processName: String,
       processLifeToken: IBinder?
   ): IFrameworkService? {
-    if (uid != 1000 || processLifeToken == null || processName != "system") return null
+    if (getCallingUid() != 1000 ||
+        getCallingPid() != pid ||
+        uid != 1000 ||
+        processLifeToken == null ||
+        processName != "system") {
+      Log.w(
+          TAG,
+          "Rejected attachProcess: caller=${getCallingUid()}/${getCallingPid()}, claimed=$uid/$pid ($processName)")
+      return null
+    }
 
     // Latched only once the registration has actually succeeded, not on the way in. It used to be
     // set immediately after the gate above, so a registration that then failed — registerHeartBeat

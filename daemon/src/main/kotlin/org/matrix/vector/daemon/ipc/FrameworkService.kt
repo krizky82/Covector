@@ -77,7 +77,7 @@ object FrameworkService : IFrameworkService.Stub() {
 
     override fun binderDied() {
       heartBeat.unlinkToDeath(this, 0)
-      processes.remove(key)
+      processes.remove(key, this)
       targetIds.values.forEach { hotReloadTargets.remove(it) }
     }
   }
@@ -265,8 +265,7 @@ object FrameworkService : IFrameworkService.Stub() {
     return info
   }
 
-  private fun getAllModules(): List<LoadedModule> {
-    val info = ensureRegistered()
+  private fun getAllModules(info: ProcessInfo): List<LoadedModule> {
     if (info.key.uid == Process.SYSTEM_UID && info.processName == "system") {
       return ConfigCache.getModulesForSystemServer()
     }
@@ -276,10 +275,14 @@ object FrameworkService : IFrameworkService.Stub() {
     return ConfigCache.getModulesForProcess(info.processName, info.key.uid)
   }
 
-  override fun getModules() =
-      getAllModules().filter { !it.code.legacy }.also { recordHotReloadTargets(ensureRegistered(), it) }
+  override fun getModules(): List<LoadedModule> {
+    val info = ensureRegistered()
+    return getAllModules(info)
+        .filter { !it.code.legacy }
+        .also { recordHotReloadTargets(info, it) }
+  }
 
-  override fun getLegacyModules() = getAllModules().filter { it.code.legacy }
+  override fun getLegacyModules() = getAllModules(ensureRegistered()).filter { it.code.legacy }
 
   override fun isLogMuted(): Boolean = !ManagerService.isVerboseLogEnabled()
 

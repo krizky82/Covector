@@ -24,17 +24,14 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.BrightnessAuto
-import androidx.compose.material.icons.rounded.BubbleChart
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Colorize
 import androidx.compose.material.icons.rounded.DarkMode
 import androidx.compose.material.icons.rounded.Dashboard
-import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.LightMode
 import androidx.compose.material.icons.rounded.OpenInBrowser
 import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.Reorder
-import androidx.compose.material.icons.rounded.Waves
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
@@ -57,7 +54,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
-import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
@@ -71,7 +67,6 @@ import org.matrix.vector.ui.ToggleRow
 import org.matrix.vector.ui.net.DohSettingSection
 import org.matrix.vector.manager.di.ServiceLocator
 import org.matrix.vector.ui.ColorWheel
-import org.matrix.vector.ui.ambience.AmbienceKind
 import org.matrix.vector.ui.navigation.LocalNavigator
 import org.matrix.vector.ui.theme.SeedScheme
 import org.matrix.vector.ui.theme.ThemeMode
@@ -111,6 +106,8 @@ fun HomeAppearanceSheet(onDismiss: () -> Unit) {
     val themeVariant by settings.themeVariant.collectAsStateWithLifecycle()
     val dynamicColor by settings.dynamicColor.collectAsStateWithLifecycle()
     val amoled by settings.amoledBlack.collectAsStateWithLifecycle()
+    val heroBgStyle by settings.heroBgStyle.collectAsStateWithLifecycle()
+    val appBgStyle by settings.appBgStyle.collectAsStateWithLifecycle()
     val seed by settings.seedColor.collectAsStateWithLifecycle()
     val floating by settings.floatingNav.collectAsStateWithLifecycle()
     val glassBottom by settings.glassBottomNav.collectAsStateWithLifecycle()
@@ -171,6 +168,42 @@ LocalizedOverlay {
                 checked = amoled,
                 onCheckedChange = settings::setAmoledBlack,
             )
+
+            HorizontalDivider(Modifier.padding(vertical = 8.dp))
+
+            SheetHeading(stringResource(UiR.string.appearance_hero_bg), Icons.Rounded.AutoAwesome)
+            ChoiceRow {
+                listOf(
+                        "primary" to UiR.string.bg_style_primary,
+                        "tonal" to UiR.string.bg_style_tonal,
+                        "gradient" to UiR.string.bg_style_gradient,
+                        "glass" to UiR.string.bg_style_glass,
+                    )
+                    .forEach { (key, label) ->
+                        FilterChip(
+                            selected = heroBgStyle == key,
+                            onClick = { settings.setHeroBgStyle(key) },
+                            label = { Text(stringResource(label)) },
+                        )
+                    }
+            }
+
+            SheetHeading(stringResource(UiR.string.appearance_app_bg), Icons.Rounded.Palette)
+            ChoiceRow {
+                listOf(
+                        "default" to UiR.string.bg_style_default,
+                        "tonal" to UiR.string.bg_style_tonal,
+                        "gradient" to UiR.string.bg_style_gradient,
+                        "pure" to UiR.string.bg_style_pure,
+                    )
+                    .forEach { (key, label) ->
+                        FilterChip(
+                            selected = appBgStyle == key,
+                            onClick = { settings.setAppBgStyle(key) },
+                            label = { Text(stringResource(label)) },
+                        )
+                    }
+            }
 
             HorizontalDivider(Modifier.padding(vertical = 8.dp))
 
@@ -411,14 +444,6 @@ private fun SourceSwatch(
     }
 }
 
-/**
- * The tones the current source produces, light to dark.
- *
- * Not a decoration: these are the values the scheme hands to containers, outlines and text, so a
- * choice that will not have enough contrast at either end is visible here first.
- */
-@Composable
-
 private fun ThemeMode.icon() =
     when (this) {
         ThemeMode.System -> Icons.Rounded.BrightnessAuto
@@ -431,15 +456,4 @@ private fun ThemeMode.labelRes(): Int =
         ThemeMode.System -> R.string.appearance_theme_system
         ThemeMode.Light -> R.string.appearance_theme_light
         ThemeMode.Dark -> R.string.appearance_theme_dark
-    }
-
-// The ambience kind now lives in the shared UI library and carries only a key; its localized name is
-// this app's concern, mapped here.
-private fun AmbienceKind.labelRes(): Int =
-    when (this) {
-        AmbienceKind.Snow -> R.string.ambience_snow
-        AmbienceKind.Maze -> R.string.ambience_maze
-        AmbienceKind.Circuit -> R.string.ambience_circuit
-        AmbienceKind.Matrix -> R.string.ambience_matrix
-        AmbienceKind.None -> R.string.ambience_none
     }

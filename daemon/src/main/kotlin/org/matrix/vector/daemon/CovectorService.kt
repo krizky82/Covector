@@ -46,13 +46,17 @@ object CovectorService : ICovectorDaemon.Stub() {
       if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) TelephonyManager.ACTION_SECRET_CODE
       else "android.provider.Telephony.SECRET_CODE"
 
-  /** Dial *#*#832867#*#* ("VECTOR" on the keypad) to open the manager. */
-  private const val SECRET_CODE = "832867"
+  /** Dial *#*#26832867#*#* ("COVECTOR" on the keypad) to open the manager. */
+  private const val SECRET_CODE = "26832867"
 
   override fun dispatchSystemServerContext(
       appThread: IBinder?,
       activityToken: IBinder?,
   ) {
+    if (Binder.getCallingUid() != 1000) {
+      Log.w(TAG, "Unauthorized dispatchSystemServerContext call")
+      return
+    }
     appThread?.let { SystemContext.appThread = IApplicationThread.Stub.asInterface(it) }
     SystemContext.token = activityToken
 
@@ -294,7 +298,7 @@ object CovectorService : ICovectorDaemon.Stub() {
           // If it's gone for everyone, wipe the package from all users in the DB.
           // Otherwise, only wipe it for the user that just uninstalled it.
           val targetUser = if (isRemovedForAllUsers) null else userId
-          PreferenceStore.deleteModulePrefs(moduleName, userId, group = null)
+          PreferenceStore.deleteModulePrefs(moduleName, targetUser, group = null)
           // The one preference of a module that is not stored under the module. "Never ask again"
           // writes the package into a set belonging to "lspd", so the line above — which deletes
           // what is filed under the module's own name — walks straight past it, and the package

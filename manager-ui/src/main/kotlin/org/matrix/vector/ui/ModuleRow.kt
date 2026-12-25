@@ -40,10 +40,10 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 
 /** The module's icon, and the slot it is drawn in whether or not it is selected. */
-private val ICON_SIZE = 48.dp
+private val ICON_SIZE = 44.dp
 
 /** Room for a version and its mark. Anything longer scrolls past instead of pushing. */
-private val VERSION_WIDTH = 104.dp
+private val VERSION_WIDTH = 88.dp
 
 /** The strip along the bottom of a row that the reach sits in — reserved only when there is one. */
 private val REACH_BAND = REACH_ICON_SIZE + 2.dp
@@ -121,10 +121,13 @@ fun ModuleRow(
         modifier =
             modifier
                 .fillMaxWidth()
+                .padding(horizontal = 14.dp, vertical = 4.dp)
+                .clip(RoundedCornerShape(18.dp))
+                .background(colors.surfaceContainer)
                 // Intrinsic height so the reach can push to the bottom of whatever the description made.
                 .height(IntrinsicSize.Min)
-                .alpha(if (dimmed) 0.45f else 1f)
-                .padding(horizontal = 20.dp, vertical = 14.dp),
+                .alpha(if (dimmed) 0.50f else 1f)
+                .padding(horizontal = 14.dp, vertical = 12.dp),
         verticalAlignment = Alignment.Top,
     ) {
         // The icon is the selection handle. Double-tapping it is the host's chance to toggle without

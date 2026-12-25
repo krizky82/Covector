@@ -113,7 +113,11 @@ object NotificationManager {
   }
 
   private fun getNotificationIcon(): Icon {
-    return Icon.createWithBitmap(getBitmap(R.drawable.ic_statue_monochrome))
+    return Icon.createWithBitmap(getBitmap(R.drawable.ic_covector_notification))
+  }
+
+  private fun getLargeNotificationIcon(): Icon {
+    return Icon.createWithBitmap(getBitmap(R.drawable.ic_covector_notification_large))
   }
 
   fun notifyStatusNotification() {
@@ -128,11 +132,16 @@ object NotificationManager {
             .setContentTitle(context.getString(R.string.vector_running_notification_title))
             .setContentText(context.getString(R.string.vector_running_notification_content))
             .setSmallIcon(getNotificationIcon())
+            .setColor(0xFF14B8A6.toInt())
             .setContentIntent(pi)
             .setVisibility(Notification.VISIBILITY_SECRET)
             .setOngoing(true)
             .build()
-            .apply { extras.putString("android.substName", BuildConfig.FRAMEWORK_NAME) }
+            .apply {
+              extras.putString("android.substName", BuildConfig.FRAMEWORK_NAME)
+              // HyperOS/MIUI SystemUI reads miui.appIcon to replace the sender app icon (wrench).
+              extras.putParcelable("miui.appIcon", getLargeNotificationIcon())
+            }
 
     createChannels()
     runCatching {
@@ -442,6 +451,7 @@ object NotificationManager {
                     userName,
                     scopePkgs.joinToString()))
             .setSmallIcon(getNotificationIcon())
+            .setColor(0xFF14B8A6.toInt())
             .addAction(
                 Notification.Action.Builder(
                         null,
@@ -483,7 +493,11 @@ object NotificationManager {
                             // through it.
                             scopePkgs.joinToString())))
             .build()
-            .apply { extras.putString("android.substName", BuildConfig.FRAMEWORK_NAME) }
+            .apply {
+              extras.putString("android.substName", BuildConfig.FRAMEWORK_NAME)
+              // HyperOS/MIUI SystemUI reads miui.appIcon to replace the sender app icon (wrench).
+              extras.putParcelable("miui.appIcon", getLargeNotificationIcon())
+            }
 
     createChannels()
     val enqueued =
@@ -573,12 +587,17 @@ object NotificationManager {
             .setContentTitle(title)
             .setContentText(content)
             .setSmallIcon(getNotificationIcon())
+            .setColor(0xFF14B8A6.toInt())
             .setContentIntent(pi)
             .setVisibility(Notification.VISIBILITY_SECRET)
             .setAutoCancel(true)
             .setStyle(Notification.BigTextStyle().bigText(content))
             .build()
-            .apply { extras.putString("android.substName", BuildConfig.FRAMEWORK_NAME) }
+            .apply {
+              extras.putString("android.substName", BuildConfig.FRAMEWORK_NAME)
+              // HyperOS/MIUI SystemUI reads miui.appIcon to replace the sender app icon (wrench).
+              extras.putParcelable("miui.appIcon", getLargeNotificationIcon())
+            }
 
     createChannels()
     // The two notices this function posts are told apart, because only one of them can be made

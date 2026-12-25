@@ -549,7 +549,7 @@ private fun LogList(
                 modifier =
                     Modifier.align(Alignment.BottomEnd)
                         .onSizeChanged { onJumpInset(it.height) }
-                        .padding(12.dp),
+                        .padding(start = 12.dp, end = 16.dp, top = 12.dp, bottom = 84.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 SmallFloatingActionButton(onClick = { viewModel.jumpToOldest(tab) }) {

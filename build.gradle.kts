@@ -217,7 +217,7 @@ val versionHashProvider =
         )
         parameters.buildCommit.set(providers.environmentVariable("COVECTOR_BUILD_COMMIT").orElse(""))
     }
-val versionNameProvider = providers.of(GitLatestTagValueSource::class.java) {}
+val versionNameProvider = providers.provider { "1.0.0-alpha" }
 
 val injectedPackageName = "com.android.shell"
 val injectedPackageUid = 2000

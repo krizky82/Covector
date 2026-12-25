@@ -1,6 +1,7 @@
 package org.matrix.vector.manager.ui
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.adaptive.currentWindowAdaptiveInfoV2
@@ -15,6 +16,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.unit.dp
@@ -36,28 +38,22 @@ import androidx.navigation3.ui.NavDisplay
 import org.matrix.vector.manager.data.repository.CovectorLogSource
 import org.matrix.vector.manager.data.repository.CovectorStoreInstallHost
 import org.matrix.vector.manager.di.ServiceLocator
-import org.matrix.vector.manager.ui.navigation.Canary
 import org.matrix.vector.manager.ui.navigation.CrashTrace
 import org.matrix.vector.manager.ui.navigation.DeepLink
-import org.matrix.vector.manager.ui.navigation.FrameworkUpdate
 import org.matrix.vector.manager.ui.navigation.LogTrace
 import org.matrix.vector.manager.ui.navigation.Scope
 import org.matrix.vector.manager.ui.navigation.StoreDetail
 import org.matrix.vector.manager.ui.navigation.SystemStatus
 import org.matrix.vector.manager.ui.navigation.TOP_LEVEL_DESTINATIONS
 import org.matrix.vector.manager.ui.navigation.TopLevelRoute
-import org.matrix.vector.manager.ui.navigation.Troubleshoot
 import org.matrix.vector.manager.ui.navigation.CovectorFloatingNavSettings
 import org.matrix.vector.manager.ui.navigation.CovectorNavPanelStore
 import org.matrix.vector.manager.ui.navigation.Web
-import org.matrix.vector.manager.ui.screens.canary.CanaryScreen
 import org.matrix.vector.manager.ui.screens.home.CrashTraceScreen
 import org.matrix.vector.manager.ui.screens.home.HomeScreen
 import org.matrix.vector.manager.ui.screens.home.SystemStatusScreen
 import org.matrix.vector.manager.ui.screens.modules.ModulesScreen
 import org.matrix.vector.manager.ui.screens.modules.ScopeScreen
-import org.matrix.vector.manager.ui.screens.report.TroubleshootScreen
-import org.matrix.vector.manager.ui.screens.update.FrameworkUpdateScreen
 import org.matrix.vector.manager.ui.screens.web.WebScreen
 import org.matrix.vector.manager.ui.screens.web.fetchStoreSubresource
 import org.matrix.vector.manager.ui.screens.web.forWebView
@@ -162,12 +158,33 @@ fun CovectorApp() {
                 if (editing) PanelEditDone(onDone = { navigator.editingPanels = false })
             },
         ) {
-            val bgColor = MaterialTheme.colorScheme.background
-            val backdrop = rememberLayerBackdrop { drawRect(bgColor); drawContent() }
+            val colors = MaterialTheme.colorScheme
+            val appBgStyle by settings.appBgStyle.collectAsStateWithLifecycle()
+            val dark = rememberEffectiveDark()
+            val bgColor =
+                when (appBgStyle) {
+                    "tonal" -> colors.surfaceContainerLow
+                    "pure" -> if (dark) Color.Black else Color.White
+                    else -> colors.background
+                }
+            val bgBrush =
+                if (appBgStyle == "gradient") {
+                    Brush.verticalGradient(
+                        listOf(
+                            colors.primaryContainer.copy(alpha = if (dark) 0.22f else 0.30f),
+                            colors.background,
+                            colors.surfaceContainerLow,
+                        )
+                    )
+                } else null
+            val backdrop =
+                rememberLayerBackdrop {
+                    if (bgBrush != null) drawRect(bgBrush) else drawRect(bgColor)
+                    drawContent()
+                }
             val hyperos4 =
                 ServiceLocator.settings.themeVariant.collectAsStateWithLifecycle().value ==
                     "hyperos4"
-            val dark = rememberEffectiveDark()
             val glass: ((Shape) -> Modifier)? =
                 if (hyperos4)
                     { shape ->
@@ -185,7 +202,13 @@ fun CovectorApp() {
                         )
                     }
                 else null
-            Box(Modifier.fillMaxSize()) {
+            Box(
+                Modifier.fillMaxSize()
+                    .then(
+                        if (bgBrush != null) Modifier.background(bgBrush)
+                        else Modifier.background(bgColor)
+                    )
+            ) {
                 Box(Modifier.fillMaxSize().layerBackdrop(backdrop)) {
                 NavDisplay(
                     backStack = navigator.backStack,
@@ -300,28 +323,6 @@ private fun EntryProviderScope<NavKey>.registerRoutes(navigator: Navigator) {
     entry<CrashTrace> { CrashTraceScreen(onNavigateBack = { navigator.back() }) }
     entry<LogTrace> { route ->
         LogTraceScreen(text = route.text, onNavigateBack = { navigator.back() })
-    }
-    entry<Troubleshoot> {
-        TroubleshootScreen(
-            onNavigateBack = { navigator.back() },
-            onOpenUrl = { url -> navigator.go(Web(url)) },
-            onOpenCanary = { navigator.go(Canary) },
-        )
-    }
-    entry<Canary> {
-        CanaryScreen(
-            onNavigateBack = { navigator.back() },
-            onOpenUrl = { url -> navigator.go(Web(url)) },
-            onInstall = { versionCode -> navigator.go(FrameworkUpdate(versionCode)) },
-            onOpenReport = { navigator.go(Troubleshoot) },
-        )
-    }
-    entry<FrameworkUpdate> { route ->
-        FrameworkUpdateScreen(
-            openOnVersionCode = route.versionCode.takeIf { it > 0 },
-            onNavigateBack = { navigator.back() },
-            onOpenUrl = { url -> navigator.go(Web(url)) },
-        )
     }
     entry<Web> { route -> WebScreen(url = route.url, onNavigateBack = { navigator.back() }) }
 }

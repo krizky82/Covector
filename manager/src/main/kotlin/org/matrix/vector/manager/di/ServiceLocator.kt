@@ -27,11 +27,8 @@ import kotlinx.coroutines.launch
 import okhttp3.OkHttpClient
 import org.matrix.vector.ipc.IManagerService
 import org.matrix.vector.manager.data.log.CrashRecorder
-import org.matrix.vector.manager.data.github.GitHubRepository
 import org.matrix.vector.manager.data.repository.AppRepository
 import org.matrix.vector.manager.data.repository.BackupRepository
-import org.matrix.vector.manager.data.repository.FrameworkInstaller
-import org.matrix.vector.manager.data.repository.FrameworkUpdateRepository
 import org.matrix.vector.manager.data.repository.ManagerInstaller
 import org.matrix.vector.manager.data.repository.ModuleInstaller
 import org.matrix.vector.manager.data.repository.ModuleUpdateQueue
@@ -134,8 +131,6 @@ object ServiceLocator {
 
     val installer: ModuleInstaller by lazy { ModuleInstaller(context, http) }
 
-    val frameworkUpdates: FrameworkUpdateRepository by lazy { FrameworkUpdateRepository(github) }
-
     /**
      * Every installed module the catalogue knows about, joined to what this device has.
      *
@@ -208,20 +203,10 @@ object ServiceLocator {
     /** Sequential module updates, outliving the sheet that started them. */
     val moduleUpdates: ModuleUpdateQueue by lazy { ModuleUpdateQueue(installer, store, modules, settings, appScope) }
 
-    val frameworkInstaller: FrameworkInstaller by lazy { FrameworkInstaller(context, http, daemon) }
-
     /** Installs the manager itself as an ordinary app, for anyone who would rather have an icon. */
     val managerInstaller: ManagerInstaller by lazy { ManagerInstaller(context, daemon) }
 
     val backup: BackupRepository by lazy { BackupRepository(context, daemon) }
-
-    val github: GitHubRepository by lazy {
-        GitHubRepository(
-            client = http,
-            cacheDir = context.cacheDir,
-            windowMonthsProvider = { settings.activityWindowMonths.value },
-        )
-    }
 
     /** Called from the activity. Safe to call repeatedly; later calls are ignored. */
     fun attach(context: Context) {
@@ -291,10 +276,6 @@ object ServiceLocator {
     fun prefetch() {
         appScope.launch { runCatching { apps.getInstalledApps() } }
         appScope.launch { runCatching { store.refresh(false) } }
-        // From disk only. Opening the manager is not by itself a reason to talk to GitHub, and
-        // asking for a revalidation here would override Home's own gate — the one that decides how
-        // rarely a launch is allowed to go and check.
-        appScope.launch { runCatching { github.load(GitHubRepository.Freshness.Cached) } }
     }
 
     /** Called from `Constants.setBinder`, possibly before [attach]. */

@@ -3,11 +3,18 @@ package org.matrix.vector.manager.ui.screens.splash
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.material3.Icon
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -16,18 +23,23 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withTimeoutOrNull
+import org.matrix.vector.manager.BuildConfig
 import org.matrix.vector.manager.R
 import org.matrix.vector.manager.di.ServiceLocator
-import kotlinx.coroutines.flow.first
 import org.matrix.vector.manager.logW
 
 /** How long the animation itself needs, so the statue is never cut off mid-fade. */
@@ -78,7 +90,7 @@ fun WingedVictory() {
         )
     val scale by
         animateFloatAsState(
-            targetValue = if (started) 1f else 0.8f,
+            targetValue = if (started) 1f else 0.86f,
             animationSpec = tween(durationMillis = ANIMATION_MS.toInt()),
             label = "splashScale",
         )
@@ -90,18 +102,38 @@ fun WingedVictory() {
     Box(
         modifier =
             Modifier.fillMaxSize()
-                .background(MaterialTheme.colorScheme.background)
+                .background(Color(0xFF0A0F0E))
                 .semantics { contentDescription = appName },
-        contentAlignment = Alignment.Center,
     ) {
-        Icon(
-            painter = painterResource(id = R.drawable.ic_winged_victory),
+        Image(
+            painter = painterResource(id = R.drawable.splash_covector_bg),
             contentDescription = null,
-            tint = Color.Unspecified,
-            // The drawable is a 108dp square whose figure runs nearly the full height of its
-            // viewport, so it is given 92% of both dimensions and fitted inside — which keeps its
-            // proportions in portrait and landscape without stretching or clipping.
-            modifier = Modifier.fillMaxSize(0.92f).scale(scale).alpha(alpha),
+            contentScale = ContentScale.Crop,
+            modifier = Modifier.fillMaxSize().scale(scale).alpha(alpha),
         )
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.Center,
+            modifier =
+                Modifier.align(Alignment.BottomCenter)
+                    .navigationBarsPadding()
+                    .padding(bottom = 64.dp)
+                    .alpha(alpha),
+        ) {
+            Text(
+                text = appName,
+                style = MaterialTheme.typography.headlineMedium,
+                fontWeight = FontWeight.SemiBold,
+                letterSpacing = 1.4.sp,
+                color = Color(0xFFE6F5F2),
+            )
+            Spacer(Modifier.height(4.dp))
+            Text(
+                text = "v${BuildConfig.VERSION_NAME}",
+                style = MaterialTheme.typography.labelMedium,
+                letterSpacing = 0.8.sp,
+                color = Color(0xFF5EEAD4).copy(alpha = 0.82f),
+            )
+        }
     }
 }

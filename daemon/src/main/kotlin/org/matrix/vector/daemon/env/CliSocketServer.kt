@@ -10,6 +10,8 @@ import java.io.DataOutputStream
 import java.io.File
 import java.io.FileInputStream
 import java.io.IOException
+import java.nio.ByteBuffer
+import java.security.MessageDigest
 import kotlinx.coroutines.launch
 import org.matrix.vector.daemon.*
 import org.matrix.vector.daemon.data.FileSystem
@@ -19,7 +21,7 @@ private const val TAG = "CovectorCliSever"
 
 object CliSocketServer {
 
-  private var isRunning = false
+  @Volatile private var isRunning = false
 
   fun start() {
     if (isRunning) return
@@ -78,16 +80,31 @@ object CliSocketServer {
     serverThread.start()
   }
 
+  private fun tokenEquals(msb: Long, lsb: Long): Boolean {
+    val provided = ByteBuffer.allocate(16).putLong(msb).putLong(lsb).array()
+    val expected =
+        ByteBuffer.allocate(16)
+            .putLong(BuildConfig.CLI_TOKEN_MSB)
+            .putLong(BuildConfig.CLI_TOKEN_LSB)
+            .array()
+    return MessageDigest.isEqual(provided, expected)
+  }
+
   private fun handleClient(socket: LocalSocket) {
     try {
+      val peerUid = runCatching { socket.peerCredentials.uid }.getOrDefault(-1)
+      if (peerUid != 0) {
+        Log.w(TAG, "Refusing CLI client with uid $peerUid")
+        return
+      }
+
       val input = DataInputStream(socket.inputStream)
       val output = DataOutputStream(socket.outputStream)
 
-      // Read & Verify Security Token (UUID MSB/LSB)
+      // Read & Verify Security Token (UUID MSB/LSB) in constant time
       val msb = input.readLong()
       val lsb = input.readLong()
-      if (msb != BuildConfig.CLI_TOKEN_MSB || lsb != BuildConfig.CLI_TOKEN_LSB) {
-        socket.close()
+      if (!tokenEquals(msb, lsb)) {
         return
       }
 
@@ -103,15 +120,13 @@ object CliSocketServer {
           val response = CliResponse(success = true, isFdAttached = true)
           output.writeUTF(CovectorIPC.gson.toJson(response))
 
-          // Open file and get raw FileDescriptor
-          val fis = FileInputStream(logFile)
-          val fd = fis.fd
-
-          // Attach FD to the next write operation
-          socket.setFileDescriptorsForSend(arrayOf(fd))
-          output.write(1) // Trigger byte to "carry" the ancillary FD data
-
-          // fis is closed when the socket/method finishes
+          // Open file and get raw FileDescriptor; close our copy once the trigger byte is sent.
+          FileInputStream(logFile).use { fis ->
+            socket.setFileDescriptorsForSend(arrayOf(fis.fd))
+            output.write(1) // Trigger byte to "carry" the ancillary FD data
+            output.flush()
+          }
+          socket.setFileDescriptorsForSend(null)
           return
         } else {
           output.writeUTF(

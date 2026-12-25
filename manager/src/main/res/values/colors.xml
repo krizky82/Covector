@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <!-- Default background (White) -->
-    <color name="ic_launcher_bg">#FFFFFF</color>
+    <color name="ic_launcher_bg">#080E0E</color>
 </resources>

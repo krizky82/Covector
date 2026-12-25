@@ -104,6 +104,8 @@
     <string name="store_mute_updates">Ignore updates for this module</string>
     <string name="store_mute_updates_summary">It stops counting as out of date, here and on the modules list</string>
     <string name="store_options">Options</string>
+    <string name="store_translate">Translate</string>
+    <string name="store_show_original">Show original</string>
 
     <!-- Moved from manager strings.xml: shared Details screen -->
     <string name="back">Back</string>

@@ -217,11 +217,16 @@ object CliHandler {
             request.targets.firstOrNull()
                 ?: throw IllegalArgumentException(
                     "Target path is required for database operations.")
+        if (path.isBlank() || path.contains('\u0000')) {
+          throw IllegalArgumentException("Invalid database backup path.")
+        }
         val dbFile = File(path)
         if (dbFile.exists()) dbFile.delete()
 
         // VACUUM INTO creates a consistent, defragmented copy without long-term locking.
-        ModuleDatabase.dbHelper.writableDatabase.execSQL("VACUUM INTO '$path'")
+        // Escape single quotes in case the path contains one.
+        val escapedPath = path.replace("'", "''")
+        ModuleDatabase.dbHelper.writableDatabase.execSQL("VACUUM INTO '$escapedPath'")
         "Database backed up successfully to: $path"
       }
       "restore" -> {
@@ -229,11 +234,24 @@ object CliHandler {
             request.targets.firstOrNull()
                 ?: throw IllegalArgumentException(
                     "Target path is required for database operations.")
+        if (path.isBlank() || path.contains('\u0000')) {
+          throw IllegalArgumentException("Invalid database restore path.")
+        }
         val sourceFile = File(path)
-        if (!sourceFile.exists()) throw FileNotFoundException("Source file does not exist: $path")
+        if (!sourceFile.exists() || !sourceFile.isFile) {
+          throw FileNotFoundException("Source file does not exist: $path")
+        }
+        val header = ByteArray(16)
+        val read = sourceFile.inputStream().use { it.read(header) }
+        val sqliteMagic = "SQLite format 3\u0000".toByteArray(Charsets.US_ASCII)
+        if (read < sqliteMagic.size || !header.contentEquals(sqliteMagic)) {
+          throw IllegalArgumentException("Source file is not a valid SQLite database: $path")
+        }
 
         val currentDbPath = ModuleDatabase.dbHelper.readableDatabase.path
         ModuleDatabase.dbHelper.close()
+        File("$currentDbPath-wal").delete()
+        File("$currentDbPath-shm").delete()
         sourceFile.copyTo(File(currentDbPath), overwrite = true)
 
         ConfigCache.requestCacheUpdate()

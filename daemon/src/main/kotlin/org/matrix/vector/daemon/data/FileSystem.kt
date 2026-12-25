@@ -17,7 +17,6 @@ import hidden.HiddenApiBridge
 import java.io.File
 import java.io.FileInputStream
 import java.io.InputStream
-import java.nio.channels.Channels
 import java.nio.channels.FileChannel
 import java.nio.file.Files
 import java.nio.file.LinkOption
@@ -281,9 +280,10 @@ object FileSystem {
 
   /** Loads a single DEX file into SharedMemory, optionally applying obfuscation. */
   private fun readDex(inputStream: InputStream, obfuscate: Boolean): SharedMemory {
-    var memory = SharedMemory.create(null, inputStream.available())
+    val bytes = inputStream.readBytes()
+    var memory = SharedMemory.create(null, bytes.size)
     val byteBuffer = memory.mapReadWrite()
-    Channels.newChannel(inputStream).read(byteBuffer)
+    byteBuffer.put(bytes)
     SharedMemory.unmap(byteBuffer)
 
     if (obfuscate) {
