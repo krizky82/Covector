@@ -106,8 +106,8 @@ internal abstract class BaseInvoker<T : Invoker<T, U>, U : Executable>(
                 val terminal: (Any?, Array<Any?>) -> Any? = { tObj, tArgs ->
                     val delegate = CovectorBootstrap.delegate
                     if (legacyHooks.isNotEmpty() && delegate != null) {
-                        delegate.processLegacyHook(executable, tObj, tArgs, legacyHooks) {
-                            runOriginal(tObj, tArgs)
+                        delegate.processLegacyHook(executable, tObj, tArgs, legacyHooks) { obj, newArgs ->
+                            runOriginal(obj, newArgs)
                         }
                     } else {
                         runOriginal(tObj, tArgs)

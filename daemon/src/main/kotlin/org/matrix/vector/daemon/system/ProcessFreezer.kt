@@ -47,6 +47,10 @@ object ProcessFreezer {
     return File("/sys/fs/cgroup$path/cgroup.freeze").takeIf { it.exists() }
   }
 
+  /** Whether the framework ranks the process as cached (ProcessList.CACHED_APP_MIN_ADJ). */
+  private fun isCached(pid: Int): Boolean =
+      File("/proc/$pid/oom_score_adj").readText().trim().toInt() >= 900
+
   fun isFrozen(pid: Int): Boolean =
       runCatching { freezeFile(pid)?.readText()?.trim() == "1" }.getOrDefault(false)
 
@@ -73,7 +77,9 @@ object ProcessFreezer {
     Log.d(TAG, "Thawed pid=$pid for a daemon transaction")
     return {
       runCatching {
-            if (file.readText().trim() == "0") {
+            // Still "0" is what we wrote, but also what the framework leaves when it has thawed the
+            // process itself, so ask as well whether the process is one it would freeze.
+            if (file.readText().trim() == "0" && isCached(pid)) {
               file.writeText("1")
             } else {
               Log.d(TAG, "Left pid=$pid alone: something else changed its freezer state")

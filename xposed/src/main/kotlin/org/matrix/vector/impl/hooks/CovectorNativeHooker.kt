@@ -178,8 +178,8 @@ class CovectorNativeHooker<T : Executable>(private val method: T) {
         val terminal: (Any?, Array<Any?>) -> Any? = { tObj, tArgs ->
             val delegate = CovectorBootstrap.delegate
             if (legacyHooks.isNotEmpty() && delegate != null) {
-                delegate.processLegacyHook(method, tObj, tArgs, legacyHooks) {
-                    invokeOriginalSafely(tObj, tArgs)
+                delegate.processLegacyHook(method, tObj, tArgs, legacyHooks) { obj, newArgs ->
+                    invokeOriginalSafely(obj, newArgs)
                 }
             } else {
                 invokeOriginalSafely(tObj, tArgs)
