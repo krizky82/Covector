@@ -33,6 +33,7 @@ import org.matrix.vector.ipc.ScopeEntry
 import org.matrix.vector.daemon.BuildConfig
 import org.matrix.vector.daemon.CovectorDaemon
 import org.matrix.vector.daemon.data.ConfigCache
+import org.matrix.vector.daemon.data.OwnedTree
 import org.matrix.vector.daemon.data.FileSystem
 import org.matrix.vector.daemon.data.HyosModules
 import org.matrix.vector.daemon.data.ModuleDatabase
@@ -129,7 +130,7 @@ object ManagerService : IManagerService.Stub() {
 
   @Synchronized
   fun tryRegisterManagerProcess(pid: Int, uid: Int, processName: String): Boolean {
-    if (ConfigCache.isManager(uid) && processName == BuildConfig.DEFAULT_MANAGER_PACKAGE_NAME) {
+    if (isGenuineManager(pid, uid, processName)) {
       if (pendingManager) {
         Log.v(TAG, "Parasitic manager registered.")
         pendingManager = false
@@ -143,6 +144,26 @@ object ManagerService : IManagerService.Stub() {
   }
 
   fun postStartManager(pid: Int): Boolean = pid == managerPid
+
+  /**
+   * Whether this process may be the manager.
+   *
+   * The parasitic manager runs as the shell, and so does everything started from adb, which can
+   * claim any process name. What it cannot be is a child of zygote.
+   */
+  fun isGenuineManager(pid: Int, uid: Int, processName: String): Boolean =
+      ConfigCache.isManager(uid) &&
+          processName == BuildConfig.DEFAULT_MANAGER_PACKAGE_NAME &&
+          (uid != BuildConfig.MANAGER_INJECTED_UID || isForkedByZygote(pid))
+
+  private fun isForkedByZygote(pid: Int): Boolean =
+      runCatching {
+            // "pid (comm) state ppid ...", and comm may contain anything, so read past its end.
+            val stat = File("/proc/$pid/stat").readText()
+            val ppid = stat.substring(stat.lastIndexOf(')') + 2).split(' ')[1]
+            File("/proc/$ppid/attr/current").readText().trim('\u0000', '\n') == "u:r:zygote:s0"
+          }
+          .getOrDefault(false)
 
   private fun getManagerIntent(): Intent? {
     if (managerIntent != null) return managerIntent
@@ -194,23 +215,6 @@ object ManagerService : IManagerService.Stub() {
     if (result < 0) Log.e(TAG, "Failed to open manager: $result")
   }
 
-  /** Fixes permissions for the WebView cache. */
-  private fun fixWebViewPermissions(file: File, targetUid: Int) {
-    if (!file.exists()) return
-
-    // Set the SELinux label that allows apps to read/write shared xposed data
-    SELinux.setFileContext(file.absolutePath, "u:object_r:xposed_file:s0")
-
-    // Change ownership to the target UID (e.g., 2000)
-    runCatching { android.system.Os.chown(file.absolutePath, targetUid, targetUid) }
-        .onFailure { Log.e(TAG, "Failed to chown ${file.path}", it) }
-
-    // Recurse into directories
-    if (file.isDirectory) {
-      file.listFiles()?.forEach { fixWebViewPermissions(it, targetUid) }
-    }
-  }
-
   private fun ensureWebViewPermission() {
     val targetUid = BuildConfig.MANAGER_INJECTED_UID
     runCatching {
@@ -223,7 +227,9 @@ object ManagerService : IManagerService.Stub() {
           val cacheDir = File(dataDir, "cache")
 
           if (!cacheDir.exists()) cacheDir.mkdirs()
-          fixWebViewPermissions(cacheDir, targetUid)
+          // The label lets apps read and write shared xposed data. The shell owns this tree, so
+          // nothing in it may be changed by path.
+          OwnedTree.apply(cacheDir, targetUid, "u:object_r:xposed_file:s0")
         }
         .onFailure { Log.w(TAG, "WebView permission fix failed", it) }
   }
