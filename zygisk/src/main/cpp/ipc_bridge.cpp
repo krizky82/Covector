@@ -48,6 +48,7 @@ public:
 
         if (!s_self_or_null_fn || !s_get_calling_pid_fn || !s_get_calling_uid_fn) {
             LOGW("Could not resolve all IPCThreadState symbols. Caller ID check will be disabled.");
+            s_self_or_null_fn = nullptr;  // GetId() goes by this one
         } else {
             LOGV("IPCThreadState symbols resolved successfully.");
         }
@@ -586,10 +587,11 @@ void IPCBridge::HookBridge(JNIEnv *env) {
     // Overwrite the function pointer in our copy with our hook.
     native_interface_hook_.CallBooleanMethodV = &CallBooleanMethodV_Hook;
 
+    // The hook asks for the caller's identity, so that has to be resolved before it can run.
+    BinderCaller::Initialize();
+
     // Atomically swap the process's JNI function table with our modified one.
     set_table_override_func(&native_interface_hook_);
-
-    BinderCaller::Initialize();
 
     LOGI("IPC Bridge JNI hook installed successfully.");
 }

@@ -7,6 +7,7 @@
 #include <list>
 #include <memory>
 #include <mutex>
+#include <vector>
 
 #include "common/logging.h"
 #include "elf/elf_image.h"
@@ -125,6 +126,11 @@ void InitializeApiEntries() {
 void RegisterNativeLib(const std::string &library_name) {
     static bool is_initialized = []() {
         InitializeApiEntries();
+        const auto *linker = ElfSymbolCache::GetLinker();
+        if (linker == nullptr) return false;
+        // Other threads call dlopen while it is being hooked: hold them in the hook until the
+        // original it calls is known.
+        lsplant::HookHandler::InitScope scope;
         return InstallNativeAPI(lsplant::InitInfo{
             .inline_hooker =
                 [](void *target, void *replacement) {
@@ -132,7 +138,7 @@ void RegisterNativeLib(const std::string &library_name) {
                     return HookInline(target, replacement, &backup) == 0 ? backup : nullptr;
                 },
             .art_symbol_resolver =
-                [](auto symbol) { return ElfSymbolCache::GetLinker()->getSymbAddress(symbol); },
+                [linker](auto symbol) { return linker->getSymbAddress(symbol); },
         });
     }();
 
@@ -173,28 +179,36 @@ inline static auto do_dlopen_hook =
 
     if (handle == nullptr) return nullptr;
 
-    std::lock_guard<std::mutex> lock(g_module_registry_mutex);
+    // Module code runs below and may call dlopen itself, which comes back here on this thread, so
+    // the lock is only ever held around the lists.
+    bool is_module = false;
+    {
+        std::lock_guard<std::mutex> lock(g_module_registry_mutex);
+        is_module = std::any_of(g_module_native_libs.begin(), g_module_native_libs.end(),
+                                [&](const auto &lib) { return HasEnding(lib_name, lib); });
+    }
 
-    for (std::string_view module_lib : g_module_native_libs) {
-        if (HasEnding(lib_name, module_lib)) {
-            LOGI("Detected registered native module being loaded: '{}'", lib_name.c_str());
-            void *init_sym = dlsym(handle, "native_init");
-            if (init_sym == nullptr) {
-                LOGW("Library '{}' matches a module name but does not export 'native_init'.",
-                     lib_name.c_str());
-                break;
-            }
-            auto native_init = reinterpret_cast<NativeInit>(init_sym);
+    if (is_module) {
+        LOGI("Detected registered native module being loaded: '{}'", lib_name.c_str());
+        if (auto native_init = reinterpret_cast<NativeInit>(dlsym(handle, "native_init"))) {
             if (auto callback = native_init(g_native_api_entries)) {
+                std::lock_guard<std::mutex> lock(g_module_registry_mutex);
                 g_module_loaded_callbacks.push_back(callback);
                 LOGI("Initialized native module '{}' and registered its callback.",
                      lib_name.c_str());
             }
-            break;
+        } else {
+            LOGW("Library '{}' matches a module name but does not export 'native_init'.",
+                 lib_name.c_str());
         }
     }
 
-    for (const auto &callback : g_module_loaded_callbacks) {
+    std::vector<NativeOnModuleLoaded> callbacks;
+    {
+        std::lock_guard<std::mutex> lock(g_module_registry_mutex);
+        callbacks.assign(g_module_loaded_callbacks.begin(), g_module_loaded_callbacks.end());
+    }
+    for (const auto &callback : callbacks) {
         callback(name, handle);
     }
 
