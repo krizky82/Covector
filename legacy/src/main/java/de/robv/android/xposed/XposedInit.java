@@ -27,7 +27,6 @@ import org.matrix.vector.nativebridge.ResourcesHook;
 import org.matrix.vector.ipc.ModuleCode;
 import org.matrix.vector.util.Log;
 
-import java.io.File;
 import java.lang.ref.WeakReference;
 import java.lang.reflect.Method;
 import java.util.ArrayList;
@@ -290,19 +289,8 @@ public final class XposedInit {
     private static boolean loadModule(String name, String apk, ModuleCode file) {
         Log.v(TAG, "Loading legacy module " + name + " from " + apk);
 
-        var sb = new StringBuilder();
-        // In system_server the in-APK entries below can only ever be refused: /data/app is
-        // apk_data_file, which that domain may read and map but never execute. The daemon stages a
-        // copy under a label we own for exactly this reason, and it has to come first, because
-        // findLibrary answers with the first candidate it can open.
-        if (startsSystemServer && file.nativeLibraryDir != null) {
-            sb.append(file.nativeLibraryDir).append(File.pathSeparator);
-        }
-        var abis = Process.is64Bit() ? Build.SUPPORTED_64_BIT_ABIS : Build.SUPPORTED_32_BIT_ABIS;
-        for (String abi : abis) {
-            sb.append(apk).append("!/lib/").append(abi).append(File.pathSeparator);
-        }
-        var librarySearchPath = sb.toString();
+        var librarySearchPath = CovectorModuleClassLoader.librarySearchPath(
+                apk, startsSystemServer, file.nativeLibraryDir);
 
         var initLoader = XposedInit.class.getClassLoader();
         var mcl = CovectorModuleClassLoader.loadApk(apk, file.preLoadedDexes, librarySearchPath, initLoader);

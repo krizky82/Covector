@@ -6,6 +6,7 @@
 #include <sys/un.h>
 #include <unistd.h>
 
+#include <cerrno>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -133,6 +134,10 @@ int main(int argc, char **argv) {
     int stock_fd = recv_fd(sock_fd);
     read_int(sock_fd);  // Sync
     close(sock_fd);
+    if (stock_fd < 0) {
+        LOGE("failed to receive the original dex2oat");
+        return 1;
+    }
 
     // 2. Get liboat_hook.so FD
     sock_fd = socket(AF_UNIX, SOCK_STREAM, 0);
@@ -157,11 +162,19 @@ int main(int argc, char **argv) {
             if (fstat(hooker_fd, &st) == 0) {
                 // Tell the kernel to copy the entire file directly to the memfd
                 off_t offset = 0;
-                sendfile(mem_fd, hooker_fd, &offset, st.st_size);
+                while (offset < st.st_size) {
+                    ssize_t sent = sendfile(mem_fd, hooker_fd, &offset, st.st_size - offset);
+                    if (sent == 0 || (sent < 0 && errno != EINTR)) break;
+                }
 
-                // Swap the old FD with the new memfd
-                close(hooker_fd);
-                hooker_fd = mem_fd;
+                if (offset == st.st_size) {
+                    // Swap the old FD with the new memfd
+                    close(hooker_fd);
+                    hooker_fd = mem_fd;
+                } else {
+                    PLOGE("copying liboat_hook.so stopped at %lld", (long long)offset);
+                    close(mem_fd);
+                }
             } else {
                 PLOGE("fstat failed");
                 close(mem_fd);
@@ -201,9 +214,11 @@ int main(int argc, char **argv) {
     unsetenv("LD_LIBRARY_PATH");
 
     // Set LD_PRELOAD to point to the hooker library FD
-    std::string preload_val = "LD_PRELOAD=/proc/self/fd/" + std::to_string(hooker_fd);
-    LOGD("Inject oat hook via %s", preload_val.data());
-    setenv("LD_PRELOAD", ("/proc/self/fd/" + std::to_string(hooker_fd)).c_str(), 1);
+    if (hooker_fd >= 0) {
+        std::string preload_val = "/proc/self/fd/" + std::to_string(hooker_fd);
+        LOGD("Inject oat hook via LD_PRELOAD=%s", preload_val.data());
+        setenv("LD_PRELOAD", preload_val.c_str(), 1);
+    }
 
     // Pass original argv[0] as DEX2OAT_CMD
     if (argv[0]) {

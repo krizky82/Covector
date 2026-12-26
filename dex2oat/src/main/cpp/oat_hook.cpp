@@ -21,7 +21,11 @@
 
 namespace {
 const std::string_view kParamToRemove = "--inline-max-code-units=0";
-std::string g_binary_path = getenv("DEX2OAT_CMD");  // The original binary path
+// The original binary path. Not set when a child of dex2oat inherits only the preload.
+std::string g_binary_path = [] {
+    const char* cmd = getenv("DEX2OAT_CMD");
+    return std::string(cmd ? cmd : "");
+}();
 }  // namespace
 
 /**
@@ -156,7 +160,7 @@ bool SpoofKeyValueStore(uint8_t* store) {
 
         ptr = value_end + 1;
         if (has_padding) {
-            while (*ptr == '\0') {
+            while (ptr < store_end && *ptr == '\0') {
                 ptr++;
             }
         }

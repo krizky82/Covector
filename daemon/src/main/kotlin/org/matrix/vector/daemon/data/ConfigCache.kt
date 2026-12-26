@@ -706,23 +706,12 @@ object ConfigCache {
               Files.createDirectories(path)
             }
 
-            Files.walk(path).use { stream ->
-              stream.forEach { p ->
-                val pathStr = p.toString()
-
-                // Change Owner
-                Os.chown(pathStr, uid, uid)
-
-                // Set Permissions using Octal
-                // Root folder must be word-readable for monitoring
-                val mode =
-                    when {
-                      p == path -> "755".toInt(8) // Root folder: 755
-                      Files.isDirectory(p) -> "711".toInt(8) // Sub-folders: 711
-                      else -> "744".toInt(8) // Files: 744
-                    }
-
-                Os.chmod(pathStr, mode)
+            // The module app owns this tree, so nothing in it may be changed by path.
+            OwnedTree.apply(path.toFile(), uid) { isDirectory, depth ->
+              when {
+                depth == 0 -> "755".toInt(8) // Root folder: world-readable for monitoring
+                isDirectory -> "711".toInt(8)
+                else -> "744".toInt(8)
               }
             }
           }

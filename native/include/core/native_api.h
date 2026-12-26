@@ -3,6 +3,7 @@
 #include <dlfcn.h>
 #include <dobby.h>
 
+#include <mutex>
 #include <string>
 #include <utils/hook_helper.hpp>
 
@@ -111,6 +112,9 @@ bool InstallNativeAPI(const lsplant::HookHandler &handler);
  */
 void RegisterNativeLib(const std::string &library_name);
 
+/// Dobby keeps its registry and its code arenas without a lock of its own.
+inline std::mutex g_inline_hook_mutex;
+
 /**
  * @brief A wrapper around DobbyHook.
  */
@@ -124,6 +128,7 @@ inline int HookInline(void *original, void *replace, void **backup) {
                  info.dli_fname ? info.dli_fname : "(unknown file)", info.dli_fbase);
         }
     }
+    std::lock_guard<std::mutex> lock(g_inline_hook_mutex);
     return DobbyHook(original, reinterpret_cast<dobby_dummy_func_t>(replace),
                      reinterpret_cast<dobby_dummy_func_t *>(backup));
 }
@@ -141,6 +146,7 @@ inline int UnhookInline(void *original) {
                  info.dli_fname ? info.dli_fname : "(unknown file)", info.dli_fbase);
         }
     }
+    std::lock_guard<std::mutex> lock(g_inline_hook_mutex);
     return DobbyDestroy(original);
 }
 

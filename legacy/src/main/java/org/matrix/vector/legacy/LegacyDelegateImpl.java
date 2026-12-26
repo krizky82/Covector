@@ -71,7 +71,7 @@ public class LegacyDelegateImpl implements LegacyFrameworkDelegate {
 
         if (!callback.isSkipped()) {
             try {
-                Object result = invokeOriginal.invoke();
+                Object result = invokeOriginal.invoke(callback.getThisObject(), callback.getArgs());
                 callback.setResult(result);
             } catch (Throwable t) {
                 callback.setThrowable(t);

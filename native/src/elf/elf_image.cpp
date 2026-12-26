@@ -9,6 +9,7 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
+#include <mutex>
 #include <string>
 #include <string_view>
 #include <utility>  // For std::move
@@ -87,7 +88,7 @@ void WriteDebugCache(uint64_t key, const std::string &data) {
     snprintf(final_name, sizeof(final_name), "%s/%016llx.bin", DebugCacheDir(),
              static_cast<unsigned long long>(key));
     snprintf(tmp_name, sizeof(tmp_name), "%s/%016llx.tmp.%d", DebugCacheDir(),
-             static_cast<unsigned long long>(key), static_cast<int>(getpid()));
+             static_cast<unsigned long long>(key), static_cast<int>(gettid()));
     int fd = open(tmp_name, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0644);
     if (fd < 0) return;
     fchmod(fd, 0644); // zygote may run with umask 0; never leave a world-writable cache file
@@ -216,7 +217,8 @@ bool ElfImage::decompressGnuDebugData() {
 
     LOGD("cache miss ({} bytes)", debugdata_size);
 
-    xz_crc32_init();
+    static std::once_flag crc_table;
+    std::call_once(crc_table, xz_crc32_init);
     struct xz_dec *dec = xz_dec_init(XZ_DYNALLOC, 1 << 26);
     if (!dec) return false;
 

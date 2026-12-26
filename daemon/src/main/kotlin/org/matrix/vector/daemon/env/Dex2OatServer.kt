@@ -222,11 +222,24 @@ object Dex2OatServer {
       doMountNative(enabled, dex2oatArray[0], dex2oatArray[1], dex2oatArray[2], dex2oatArray[3])
 
   fun start() {
+    // The wrapper is run by whoever compiles next, so its label and the socket it asks for the real
+    // dex2oat have to be there before it is mounted over it.
+    val server =
+        runCatching { openServer() }
+            .onFailure { Log.e(TAG, "Cannot listen for the dex2oat wrapper", it) }
+            .getOrNull()
+    if (server == null) {
+      if (!notMounted()) doMount(false)
+      compatibility = DEX2OAT_CRASHED
+      return
+    }
+
     // Trust the mount child's exit status. Re-statting the target here is both slower and wrong
     // under path-redirection modules, which can hide a successful bind mount from this process.
     if (notMounted() && !doMount(true)) {
       doMount(false)
       compatibility = DEX2OAT_MOUNT_FAILED
+      server.close()
       return
     }
 
@@ -234,11 +247,11 @@ object Dex2OatServer {
     onSelinuxEvent()
 
     // Run the socket accept loop in an IO coroutine
-    CovectorDaemon.scope.launch { runSocketLoop() }
+    CovectorDaemon.scope.launch { runSocketLoop(server) }
   }
 
-  private fun runSocketLoop() {
-    Log.i(TAG, "Dex2oat wrapper daemon start")
+  /** Labels the wrapper's files and binds its socket. The socket label is set per thread. */
+  private fun openServer(): LocalServerSocket {
     val sockPath = getSockPath()
     Log.d(TAG, "wrapper path: $sockPath")
 
@@ -257,13 +270,20 @@ object Dex2OatServer {
     SELinux.setFileContext(HOOKER32, xposedFile)
     SELinux.setFileContext(HOOKER64, xposedFile)
 
+    try {
+      return LocalServerSocket(sockPath)
+    } finally {
+      setSockCreateContext(null)
+    }
+  }
+
+  private fun runSocketLoop(server: LocalServerSocket) {
+    Log.i(TAG, "Dex2oat wrapper daemon start")
     runCatching {
           // Closed by hand rather than with `use`: LocalServerSocket only implements Closeable
           // from API 28, and this daemon runs from 27. The client socket below has implemented it
           // since 17, so that one keeps `use`.
-          val server = LocalServerSocket(sockPath)
           try {
-            setSockCreateContext(null)
             while (true) {
               // This blocks until the C++ wrapper connects
               server.accept().use { client ->

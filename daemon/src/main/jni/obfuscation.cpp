@@ -175,8 +175,13 @@ static int obfuscateDexBuffer(const void *dex_data, size_t size) {
     for (auto &i : ir->strings) {
         const char *s = i->c_str();
         for (const auto &signature : signatures) {
+            // A generic signature can name several of our types in one string.
+            const size_t len = signature.first.length();
             char *p = const_cast<char *>(strstr(s, signature.first.c_str()));
-            if (p) memcpy(p, signature.second.c_str(), signature.first.length());
+            while (len > 0 && p) {
+                memcpy(p, signature.second.c_str(), len);
+                p = strstr(p + len, signature.first.c_str());
+            }
         }
     }
 

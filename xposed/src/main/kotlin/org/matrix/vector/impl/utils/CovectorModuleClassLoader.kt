@@ -1,6 +1,7 @@
 package org.matrix.vector.impl.utils
 
 import android.os.Build
+import android.os.Process
 import android.os.SharedMemory
 import android.system.ErrnoException
 import android.system.Os
@@ -169,6 +170,47 @@ class CovectorModuleClassLoader : ByteBufferDexClassLoader {
             if (searchPath.isNullOrEmpty()) return emptyList()
             return searchPath.split(File.pathSeparator).map { File(it) }
         }
+
+        /**
+         * Where a module's native libraries are looked for, in order. [stagedDir] is the daemon's
+         * copy for system_server, and null in every other process.
+         *
+         * In system_server the /data/app entries can only ever be refused: they are apk_data_file,
+         * which that domain may read and map but never execute. The staged copy has to come first,
+         * because findLibrary answers with the first candidate it can open.
+         *
+         * Everywhere else the APK comes first, and the directory the installer extracts to is the
+         * fallback. The linker can only map a library out of an APK that stores it uncompressed; a
+         * module packaged with useLegacyPackaging compresses it, and then the extracted copy is the
+         * only one that can be loaded.
+         */
+        @JvmStatic
+        fun librarySearchPath(
+            apkPath: String,
+            isSystemServer: Boolean,
+            stagedDir: String?,
+        ): String {
+            val abis =
+                if (Process.is64Bit()) Build.SUPPORTED_64_BIT_ABIS
+                else Build.SUPPORTED_32_BIT_ABIS
+            val paths = mutableListOf<String>()
+            if (isSystemServer) stagedDir?.let { paths += it }
+            abis.mapTo(paths) { "$apkPath!/lib/$it" }
+            if (!isSystemServer) {
+                val installDir = File(apkPath).parent
+                abis.mapTo(paths) { "$installDir/lib/${instructionSetOf(it)}" }
+            }
+            return paths.distinct().joinToString(File.pathSeparator)
+        }
+
+        // The installer names the directory after the instruction set, not after the ABI.
+        private fun instructionSetOf(abi: String): String =
+            when (abi) {
+                "arm64-v8a" -> "arm64"
+                "armeabi-v7a",
+                "armeabi" -> "arm"
+                else -> abi
+            }
 
         /**
          * Loads an APK into memory securely. Maps the provided [SharedMemory] instances into

@@ -14,7 +14,8 @@ data class LegacyPackageInfo(
 
 /** Functional interface for executing the original method within a legacy hook bypass. */
 fun interface OriginalInvoker {
-    fun invoke(): Any?
+    /** Takes the receiver and arguments because a before-hook may have replaced either. */
+    fun invoke(thisObject: Any?, args: Array<Any?>): Any?
 }
 
 /**

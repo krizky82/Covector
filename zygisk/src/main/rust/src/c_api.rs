@@ -42,10 +42,10 @@ unsafe fn bytes<'a>(ptr: *const u8, len: usize) -> &'a [u8] { unsafe {
     if len == 0 || ptr.is_null() { &[] } else { std::slice::from_raw_parts(ptr, len) }
 }}
 
-fn into_buffer(mut v: Vec<u8>) -> CBuffer {
+// A boxed slice, because only the length travels: a Vec rebuilt from it has to have that capacity.
+fn into_buffer(v: Vec<u8>) -> CBuffer {
     let len = v.len();
-    let ptr = v.as_mut_ptr();
-    std::mem::forget(v);
+    let ptr = Box::into_raw(v.into_boxed_slice()).cast::<u8>();
     CBuffer { ptr, len }
 }
 

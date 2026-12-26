@@ -85,17 +85,19 @@ extern "C" JNIEXPORT jboolean JNICALL Java_org_matrix_vector_daemon_env_Dex2OatS
         if (r64p) env->ReleaseStringUTFChars(r64, r64p);
         if (d64p) env->ReleaseStringUTFChars(d64, d64p);
     } else if (pid == 0) {  // Child process
+        // Leave with _exit(): exit() would run the handlers and destructors of a multithreaded
+        // runtime whose other threads, and the locks they held, do not exist here.
         // The Java daemon runs with euid 1000 (real/saved uid 0), which clears its effective
         // capabilities. Restoring euid 0 in the child puts CAP_SYS_ADMIN back without changing the
         // parent, so setns() and mount() can actually work.
         if (seteuid(0) != 0) {
             PLOGE("seteuid(0) for dex2oat wrapper");
-            exit(1);
+            _exit(1);
         }
         UniqueFd ns(open("/proc/1/ns/mnt", O_RDONLY));
         if (ns < 0 || setns(ns, CLONE_NEWNS) != 0) {
             PLOGE("setns(/proc/1/ns/mnt) for dex2oat wrapper");
-            exit(1);
+            _exit(1);
         }
 
         if (enabled) {
@@ -115,12 +117,12 @@ extern "C" JNIEXPORT jboolean JNICALL Java_org_matrix_vector_daemon_env_Dex2OatS
                 }
                 return true;
             };
-            if (r32p && !bind_ro(dex2oat32, r32p)) exit(1);
-            if (d32p && !bind_ro(dex2oat32, d32p)) exit(1);
-            if (r64p && !bind_ro(dex2oat64, r64p)) exit(1);
-            if (d64p && !bind_ro(dex2oat64, d64p)) exit(1);
+            if (r32p && !bind_ro(dex2oat32, r32p)) _exit(1);
+            if (d32p && !bind_ro(dex2oat32, d32p)) _exit(1);
+            if (r64p && !bind_ro(dex2oat64, r64p)) _exit(1);
+            if (d64p && !bind_ro(dex2oat64, d64p)) _exit(1);
             DeleteInliningProperty();
-            exit(0);
+            _exit(0);
         } else {
             LOGI("Disable dex2oat wrapper");
             if (!AllowedMountTarget(r32p)) r32p = nullptr;
@@ -134,16 +136,16 @@ extern "C" JNIEXPORT jboolean JNICALL Java_org_matrix_vector_daemon_env_Dex2OatS
             if (d64p && umount(d64p) != 0) unmount_failed = 1;
             if (unmount_failed) {
                 LOGE("could not unmount every dex2oat wrapper; state may not match the device");
-                exit(1);
+                _exit(1);
             }
             // The global inlining flag is a well-known framework fingerprint. Fail open instead:
             // no wrapper and no property, so hooking loses some compiled methods but the device
             // carries no marker an app can read.
             DeleteInliningProperty();
-            exit(0);
+            _exit(0);
         }
 
-        exit(1);
+        _exit(1);
     }
     return ok;
 }

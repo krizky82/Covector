@@ -13,6 +13,7 @@ import java.util.concurrent.atomic.AtomicLong
 import org.matrix.vector.ipc.LoadedModule
 import org.matrix.vector.ipc.IProcessChannel
 import org.matrix.vector.ipc.IFrameworkService
+import org.matrix.vector.daemon.BuildConfig
 import org.matrix.vector.daemon.data.ConfigCache
 import org.matrix.vector.daemon.data.FileSystem
 import org.matrix.vector.daemon.system.FIRST_APPLICATION_UID
@@ -310,7 +311,14 @@ object FrameworkService : IFrameworkService.Stub() {
     // postStartManager compares the caller against the pid the daemon launched the manager into,
     // so this reports a decision already taken rather than making one. It is its own call because it
     // answers a different question from the one that opens the APK, not because it costs anything.
-    if (!ManagerService.postStartManager(pid) && !ConfigCache.isManager(uid)) return null
+    // An installed manager is known by its uid. The parasitic one shares the shell's, so there the
+    // uid says nothing and the process itself has to be the genuine one.
+    val isManager =
+        ManagerService.postStartManager(pid) ||
+            if (uid == BuildConfig.MANAGER_INJECTED_UID)
+                ManagerService.isGenuineManager(pid, uid, info.processName)
+            else ConfigCache.isManager(uid)
+    if (!isManager) return null
     return ManagerService.obtainManagerBinder(info.heartBeat, pid, uid)
   }
 }
