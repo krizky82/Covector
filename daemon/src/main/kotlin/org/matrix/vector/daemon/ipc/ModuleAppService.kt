@@ -292,7 +292,9 @@ class ModuleAppService(private val loadedModule: LoadedModule) : IXposedService.
         // stops the send we walked away from committing over it.
         sending.remove(uid)
         deliveries.remove(uid)?.let { (binder, recipient) ->
-          runCatching { binder.unlinkToDeath(recipient, 0) }
+          try {
+            binder.unlinkToDeath(recipient, 0)
+          } catch (_: Throwable) {}
         }
       }
     }
@@ -733,7 +735,7 @@ class ModuleAppService(private val loadedModule: LoadedModule) : IXposedService.
           (loadedModule.service as? InjectedModuleService)
               ?.onUpdateRemotePreferences(group, userId, diff)
         }
-        .getOrElse { throw RemoteException(it.message) }
+        .onFailure { throw RemoteException(it.message) }
   }
 
   override fun deleteRemotePreferences(group: String) {

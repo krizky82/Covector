@@ -13,7 +13,6 @@ import android.content.pm.VersionedPackage
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
-import android.provider.Settings
 import android.os.IBinder
 import android.os.ParcelFileDescriptor
 import android.os.SELinux
@@ -109,10 +108,10 @@ object ManagerService : IManagerService.Stub() {
     }
 
     override fun binderDied() {
-      runCatching {
+      try {
         binder.unlinkToDeath(this, 0)
         activityManager?.unbindService(connection)
-      }
+      } catch (_: Throwable) {}
       if (ManagerService.guard === this) {
         ManagerService.guard = null
       }
@@ -628,7 +627,11 @@ object ManagerService : IManagerService.Stub() {
 
   override fun getHyperOSRuntimeState(): Int {
     val runtimePresent = HyosRuntimeStatus.isRuntimePresent()
-    if (runtimePresent && HyosSocketServer.listening) runCatching { HyosModules.ensureScopeSnapshot() }
+    if (runtimePresent && HyosSocketServer.listening) {
+      try {
+        HyosModules.ensureScopeSnapshot()
+      } catch (_: Throwable) {}
+    }
     return HyosRuntimeStatus.stateOf(
           attempted = HyosSocketServer.startAttempted,
           listening = HyosSocketServer.listening,

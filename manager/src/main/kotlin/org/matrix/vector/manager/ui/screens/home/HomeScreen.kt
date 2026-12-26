@@ -3,7 +3,6 @@ package org.matrix.vector.manager.ui.screens.home
 import android.os.Build
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -58,6 +57,7 @@ import org.matrix.vector.manager.data.log.CrashRecorder
 import org.matrix.vector.manager.di.ServiceLocator
 import org.matrix.vector.manager.ui.components.FrameworkState
 import org.matrix.vector.manager.ui.components.HyperLightGlassLayer
+import org.matrix.vector.manager.ui.components.rememberEffectiveDark
 import org.matrix.vector.ui.GlassSurface
 import org.matrix.vector.ui.R as UiR
 import org.matrix.vector.ui.credits.CreditsCard
@@ -77,7 +77,6 @@ fun HomeScreen(
   val status by viewModel.status.collectAsState()
   val presence by viewModel.presence.collectAsState()
   val promptDismissed by viewModel.launcherPromptDismissed.collectAsState()
-  val themeMode by ServiceLocator.settings.themeMode.collectAsState()
   val themeVariant by ServiceLocator.settings.themeVariant.collectAsState()
   val heroBgStyle by ServiceLocator.settings.heroBgStyle.collectAsState()
   val hyperos4 = themeVariant == "hyperos4"
@@ -85,12 +84,7 @@ fun HomeScreen(
   val context = LocalContext.current
   val newestCrash = remember(context) { CrashRecorder.newest(context) }
 
-  val dark =
-      when (themeMode) {
-        "dark" -> true
-        "light" -> false
-        else -> isSystemInDarkTheme()
-      }
+  val dark = rememberEffectiveDark()
   val okDotColor = if (dark) StatusOkColor else Color(0xFF16A34A)
   val warnDotColor = if (dark) StatusWarnColor else Color(0xFFD97706)
   val errDotColor = if (dark) StatusErrorColor else Color(0xFFDC2626)
@@ -120,15 +114,8 @@ fun HomeScreen(
           .joinToString(" · ")
           .ifEmpty { stringResource(UiR.string.status_inactive) }
 
-  val hyperOsRuntimePresent = hyperOsRuntimePresent()
-  val effectiveHyosState =
-      if (status.hyosState == IManagerService.HYOS_READY && !hyperOsRuntimePresent) {
-        IManagerService.HYOS_DISABLED
-      } else {
-        status.hyosState
-      }
   val hyosState =
-      when (effectiveHyosState) {
+      when (status.hyosState) {
         IManagerService.HYOS_READY ->
             if (status.hyosScopedApps >= 0) {
               stringResource(UiR.string.status_hyos_scoped_apps, status.hyosScopedApps)
@@ -167,7 +154,7 @@ fun HomeScreen(
           RuntimeTile(
               label = stringResource(UiR.string.home_chip_hyperos),
               value = hyosState,
-              ok = effectiveHyosState == IManagerService.HYOS_READY && hyperOsRuntimePresent,
+              ok = status.hyosState == IManagerService.HYOS_READY,
           ),
       )
 
@@ -589,8 +576,3 @@ private fun QuickActionPill(
     )
   }
 }
-
-
-private fun hyperOsRuntimePresent(): Boolean =
-    java.io.File("/system_ext/bin/hyos_spawner").exists() ||
-        java.io.File("/system/bin/hyos_spawner").exists()

@@ -6,18 +6,11 @@ import android.content.Intent
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.Orientation
-import androidx.compose.foundation.gestures.rememberScrollableState
-import androidx.compose.foundation.gestures.scrollable
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -27,26 +20,11 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.horizontalScroll
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Article
 import androidx.compose.material.icons.rounded.CloudOff
-import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowLeft
-import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
-import androidx.compose.material.icons.rounded.Apps
-import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.DeleteSweep
-import androidx.compose.material.icons.rounded.FilterList
-import androidx.compose.material.icons.rounded.RestartAlt
-import androidx.compose.material.icons.automirrored.rounded.Notes
-import androidx.compose.material.icons.rounded.Save
 import androidx.compose.material.icons.rounded.Tune
-import androidx.compose.material.icons.rounded.Visibility
-import androidx.compose.material.icons.rounded.UnfoldLess
-import androidx.compose.material.icons.rounded.UnfoldMore
-import androidx.compose.material.icons.automirrored.rounded.Label
 import androidx.compose.material.icons.rounded.SearchOff
 import androidx.compose.material.icons.rounded.VerticalAlignBottom
 import androidx.compose.material.icons.rounded.VerticalAlignTop
@@ -54,34 +32,25 @@ import androidx.compose.material.icons.rounded.WarningAmber
 import androidx.compose.material.icons.automirrored.rounded.WrapText
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilledIconToggleButton
 import androidx.compose.material3.IconButtonDefaults
-import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.ListItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.InputChip
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SmallFloatingActionButton
 import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.SnackbarResult
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
-import androidx.compose.material3.SheetValue
-import androidx.compose.material3.rememberBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -91,32 +60,23 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.LayoutDirection
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import kotlinx.coroutines.launch
-import org.matrix.vector.ui.LocalDialogLocalizer
 import org.matrix.vector.ui.PanelHeader
-import org.matrix.vector.ui.SearchField
 import org.matrix.vector.ui.SharedAlertDialog
-import org.matrix.vector.ui.ToggleRow
 import org.matrix.vector.ui.R
 import org.matrix.vector.ui.copyToClipboard
-import org.matrix.vector.ui.sheetRowColors
-import org.matrix.vector.ui.theme.Mono
+
+
 
 /**
  * The diagnose surface: two log streams, read from the end.
@@ -322,7 +282,7 @@ fun LogsScreen(
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun LogPane(
+internal fun LogPane(
     tab: LogTab,
     viewModel: LogsViewModel,
     wordWrap: Boolean,
@@ -480,7 +440,7 @@ private fun LogPane(
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun LogList(
+internal fun LogList(
     tab: LogTab,
     viewModel: LogsViewModel,
     state: LogPaneState,
@@ -569,601 +529,10 @@ private fun LogList(
     }
 }
 
-/** The log search field, as the header's third row: query, source and filters together. */
-@Composable
-private fun LogSearch(
-    tab: LogTab,
-    state: LogPaneState,
-    viewModel: LogsViewModel,
-    onSelectTab: (LogTab) -> Unit,
-    showSourceToggle: Boolean,
-) {
-    var filterOpen by remember { mutableStateOf(false) }
-    SearchField(
-        query = state.query.text,
-        onQueryChange = { viewModel.setQuery(tab, it) },
-        placeholder = stringResource(R.string.logs_search_hint),
-        trailing = {
-            if (showSourceToggle) LogSourceToggle(tab = tab, onSelect = onSelectTab)
-            IconButton(
-                onClick = {
-                    filterOpen = true
-                    viewModel.loadFacets(tab)
-                }
-            ) {
-                Icon(
-                    Icons.Rounded.FilterList,
-                    contentDescription = stringResource(R.string.logs_filter),
-                    tint =
-                        if (
-                            state.query.levels.isNotEmpty() ||
-                                state.query.uids.isNotEmpty() ||
-                                state.query.tags.isNotEmpty()
-                        )
-                            MaterialTheme.colorScheme.primary
-                        else MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
-        },
-    )
-    if (filterOpen) {
-        LogFilterSheet(
-            state = state,
-            onDismiss = { filterOpen = false },
-            onToggleLevel = { viewModel.toggleLevel(tab, it) },
-            onToggleWriter = { viewModel.toggleWriter(tab, it) },
-            writerLabel = { state.writerNames[it] ?: it.toString() },
-            onToggleTag = { viewModel.toggleTag(tab, it) },
-            onClear = { viewModel.clearFilter(tab) },
-        )
-    }
-}
-
-/**
- * Which log is being read, as one button.
- *
- * The verbose log is not a different subject, it is the same one with the framework's own lines
- * left in — module logs plus everything underneath them. So this is a detail control, not a choice
- * between two places: unfold for more, fold for less, in one icon rather than a two-segment control
- * spending half the search field on a decision that does not need making.
- */
-@Composable
-private fun LogSourceToggle(tab: LogTab, onSelect: (LogTab) -> Unit) {
-    val verbose = tab == LogTab.VERBOSE
-    IconButton(onClick = { onSelect(if (verbose) LogTab.MODULES else LogTab.VERBOSE) }) {
-        Icon(
-            if (verbose) Icons.Rounded.UnfoldLess else Icons.Rounded.UnfoldMore,
-            contentDescription =
-                stringResource(
-                    if (verbose) R.string.logs_source_less else R.string.logs_source_more
-                ),
-            tint =
-                if (verbose) MaterialTheme.colorScheme.primary
-                else MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-    }
-}
-
-/**
- * What the log is currently narrowed to, as chips that undo themselves.
- *
- * A filter that is only visible inside the sheet that set it is a filter people forget they applied
- * and then read a log that is quietly missing most of its lines. Stating the tag here is also what
- * lets every row stop repeating it.
- */
-@Composable
-private fun ActiveFilterRow(
-    state: LogPaneState,
-    onClearTag: (String) -> Unit,
-    onClearLevel: (LogLevel) -> Unit,
-    onClearWriter: (Int) -> Unit,
-    writerLabel: (Int) -> String,
-) {
-    if (state.query.tags.isEmpty() && state.query.levels.isEmpty() && state.query.uids.isEmpty()) return
-
-    Row(
-        modifier =
-            Modifier.fillMaxWidth()
-                .horizontalScroll(rememberScrollState())
-                .padding(horizontal = 12.dp, vertical = 2.dp),
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        state.query.tags.sorted().forEach { tag ->
-            InputChip(
-                selected = true,
-                onClick = { onClearTag(tag) },
-                label = { Text(tag, style = Mono, maxLines = 1) },
-                avatar = {
-                    Icon(
-                        Icons.AutoMirrored.Rounded.Label,
-                        contentDescription = null,
-                        modifier = Modifier.size(16.dp),
-                    )
-                },
-                trailingIcon = {
-                    Icon(
-                        Icons.Rounded.Close,
-                        contentDescription = stringResource(R.string.logs_filter_clear_tag),
-                        modifier = Modifier.size(16.dp),
-                    )
-                },
-            )
-        }
-        // Its own avatar, not the tag's: these chips sit side by side and say different things, so
-        // wearing the same mark would leave the row reading as a list of tags, one of which is an
-        // application.
-        state.query.uids.sorted().forEach { uid ->
-            val label = writerLabel(uid)
-            InputChip(
-                selected = true,
-                onClick = { onClearWriter(uid) },
-                label = { Text(label, maxLines = 1) },
-                avatar = {
-                    Icon(
-                        Icons.Rounded.Apps,
-                        contentDescription = null,
-                        modifier = Modifier.size(16.dp),
-                    )
-                },
-                trailingIcon = {
-                    Icon(
-                        Icons.Rounded.Close,
-                        contentDescription = stringResource(R.string.logs_filter_clear_writer),
-                        modifier = Modifier.size(16.dp),
-                    )
-                },
-            )
-        }
-        state.query.levels.sortedBy { it.ordinal }.forEach { level ->
-            InputChip(
-                selected = true,
-                onClick = { onClearLevel(level) },
-                label = { Text(level.name, style = MaterialTheme.typography.labelMedium) },
-                trailingIcon = {
-                    Icon(
-                        Icons.Rounded.Close,
-                        contentDescription = null,
-                        modifier = Modifier.size(16.dp),
-                    )
-                },
-            )
-        }
-    }
-}
-
-/**
- * Everything about the log that is a setting rather than a filter.
- *
- * A half sheet, matching the filter sheet next to it, because these are the same kind of thing:
- * something you open, change, and dismiss. Rows the host cannot back are simply absent.
- */
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-private fun LogSettingsSheet(
-    viewModel: LogsViewModel,
-    onDismiss: () -> Unit,
-    onSave: () -> Unit,
-    onReset: () -> Unit,
-) {
-    val enabled by viewModel.verboseEnabled.collectAsStateWithLifecycle()
-    val enforced by viewModel.verboseEnforced.collectAsStateWithLifecycle()
-    val inlineTraces by viewModel.tracesInline.collectAsStateWithLifecycle()
-    val sheetState = rememberBottomSheetState(initialValue = SheetValue.Hidden)
-    val resetKind = viewModel.resetKind
-
-    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = sheetState) {
-        LocalDialogLocalizer.current {
-            Column(Modifier.verticalScroll(rememberScrollState()).padding(bottom = 24.dp)) {
-                Text(
-                    stringResource(R.string.logs_settings),
-                    style = MaterialTheme.typography.titleSmall,
-                    color = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.padding(start = 24.dp, end = 24.dp, bottom = 8.dp),
-                )
-
-                if (viewModel.canConfigureVerbose) {
-                    ListItem(
-                        // Never disabled. A host that overrides the setting is a reason to *say so*,
-                        // not a reason to take the control away.
-                        modifier = Modifier.clickable { viewModel.setVerbose(!enabled) },
-                        supportingContent = {
-                            Column {
-                                Text(
-                                    stringResource(R.string.logs_verbose_summary),
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
-                                if (enforced) {
-                                    Spacer(Modifier.height(4.dp))
-                                    Text(
-                                        stringResource(R.string.logs_verbose_enforced),
-                                        color = MaterialTheme.colorScheme.tertiary,
-                                    )
-                                }
-                            }
-                        },
-                        leadingContent = {
-                            Icon(
-                                Icons.Rounded.Visibility,
-                                contentDescription = null,
-                                // The point of this row is a warning, so it is coloured like one.
-                                tint = MaterialTheme.colorScheme.tertiary,
-                            )
-                        },
-                        trailingContent = {
-                            Switch(checked = enabled, onCheckedChange = { viewModel.setVerbose(it) })
-                        },
-                        colors = sheetRowColors,
-                    ) { Text(stringResource(R.string.logs_verbose_switch)) }
-                }
-
-                ToggleRow(
-                    title = stringResource(R.string.logs_traces_inline),
-                    icon = Icons.AutoMirrored.Rounded.Notes,
-                    checked = inlineTraces,
-                    onCheckedChange = { viewModel.setTracesInline(it) },
-                    subtitle = stringResource(R.string.logs_traces_inline_summary),
-                )
-
-                if (viewModel.canSaveArchive || resetKind != null) {
-                    HorizontalDivider(Modifier.padding(vertical = 4.dp))
-                }
-
-                if (viewModel.canSaveArchive) {
-                    ListItem(
-                        modifier = Modifier.clickable(onClick = onSave),
-                        supportingContent = { Text(stringResource(R.string.logs_save_summary)) },
-                        leadingContent = { Icon(Icons.Rounded.Save, contentDescription = null) },
-                        colors = sheetRowColors,
-                    ) { Text(stringResource(R.string.logs_save)) }
-                }
-
-                if (resetKind != null) {
-                    val copy = resetCopy(resetKind)
-                    ListItem(
-                        modifier = Modifier.clickable(onClick = onReset),
-                        supportingContent = { Text(stringResource(copy.summary)) },
-                        leadingContent = {
-                            Icon(
-                                copy.icon,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.error,
-                            )
-                        },
-                        colors = sheetRowColors,
-                    ) { Text(stringResource(copy.label)) }
-                }
-            }
-        }
-    }
-}
-
-/**
- * Drag the title block sideways to move between rotated parts.
- *
- * The chevrons beside the counter are the discoverable way to do it; this is the fast one, and it
- * goes on the header rather than on the log because nothing else in the header wants a horizontal
- * drag. Dragging leftwards moves to the newer part, the way a carousel does.
- */
-@Composable
-private fun Modifier.partSwipe(state: LogPaneState, onSelectPart: (Int) -> Unit): Modifier {
-    if (state.parts.size < 2) return this
-    val threshold = with(LocalDensity.current) { 72.dp.toPx() }
-    var travelled by remember(state.partIndex) { mutableFloatStateOf(0f) }
-    // Dragging leftwards moves forward the way a carousel does — which in a right-to-left language
-    // means dragging *rightwards*. The sign, not the thresholds, is what has to flip.
-    val forward = if (LocalLayoutDirection.current == LayoutDirection.Rtl) -1f else 1f
-
-    val scroll = rememberScrollableState { delta ->
-        travelled += delta * forward
-        when {
-            travelled <= -threshold && state.partIndex < state.parts.lastIndex -> {
-                onSelectPart(state.partIndex + 1)
-                travelled = 0f
-            }
-            travelled >= threshold && state.partIndex > 0 -> {
-                onSelectPart(state.partIndex - 1)
-                travelled = 0f
-            }
-        }
-        delta
-    }
-    return this.scrollable(scroll, Orientation.Horizontal)
-}
-
-/**
- * Which lines are on screen, and which rotated part they come from.
- *
- * This line is the only place that says where you are in the file, so it is also where you move
- * between files. The chevrons carry that: they say how many parts there are and which one is up.
- *
- * The range follows the **viewport**, not the loaded window. "Which lines am I looking at" is what
- * a line counter is read to answer; the window's bounds answer a question about paging.
- */
-@Composable
-private fun WindowCounter(state: LogPaneState, onSelectPart: (Int) -> Unit) {
-    val colors = MaterialTheme.colorScheme
-    val text =
-        when {
-            state.status is LogStatus.Ready || state.status is LogStatus.Scanning ->
-                if (state.filtered)
-                    pluralStringResource(
-                        R.plurals.logs_matches,
-                        state.visibleLines,
-                        state.visibleLines,
-                    )
-                else
-                    stringResource(
-                        R.string.logs_window,
-                        state.visibleFirst.coerceAtLeast(1),
-                        state.visibleLast.coerceAtLeast(state.visibleFirst),
-                        state.totalLines,
-                    )
-            state.status is LogStatus.Loading -> stringResource(R.string.logs_loading)
-            else -> null
-        }
-
-    val parts = state.parts.size
-    Row(verticalAlignment = Alignment.CenterVertically) {
-        if (parts > 1) {
-            // Older is to the left, the way earlier is to the left of later everywhere else.
-            PartStep(
-                icon = Icons.AutoMirrored.Rounded.KeyboardArrowLeft,
-                descriptionRes = R.string.logs_part_older,
-                enabled = state.partIndex > 0,
-                onClick = { onSelectPart(state.partIndex - 1) },
-            )
-        }
-        if (text != null) {
-            Text(
-                text =
-                    if (parts > 1)
-                        "$text  ·  " + stringResource(R.string.logs_part, state.partIndex + 1, parts)
-                    else text,
-                style = Mono,
-                color = colors.onSurfaceVariant,
-                maxLines = 1,
-            )
-        }
-        if (parts > 1) {
-            PartStep(
-                icon = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
-                descriptionRes = R.string.logs_part_newer,
-                enabled = state.partIndex < parts - 1,
-                onClick = { onSelectPart(state.partIndex + 1) },
-            )
-        }
-    }
-}
-
-/** One step between parts. Dimmed rather than removed at an end, so the row never reflows. */
-@Composable
-private fun PartStep(
-    icon: ImageVector,
-    descriptionRes: Int,
-    enabled: Boolean,
-    onClick: () -> Unit,
-) {
-    IconButton(onClick = onClick, enabled = enabled, modifier = Modifier.size(28.dp)) {
-        Icon(
-            icon,
-            contentDescription = stringResource(descriptionRes),
-            modifier = Modifier.size(20.dp),
-            tint =
-                if (enabled) MaterialTheme.colorScheme.primary
-                else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.3f),
-        )
-    }
-}
-
-/**
- * The nothing-to-show states — unreachable source, no log file, empty file, no matches, read
- * failure — each with its own icon and sentence.
- *
- * Rendered here rather than as a line pushed into the log list, so that "the source is down" cannot
- * arrive looking like a line the source wrote.
- */
-@Composable
-private fun LogEmptyState(icon: ImageVector, title: String, body: String) {
-    Column(
-        modifier = Modifier.fillMaxSize().padding(32.dp),
-        verticalArrangement = Arrangement.Center,
-        horizontalAlignment = Alignment.CenterHorizontally,
-    ) {
-        Icon(icon, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
-        Spacer(Modifier.height(12.dp))
-        Text(title, style = MaterialTheme.typography.titleMedium, textAlign = TextAlign.Center)
-        Spacer(Modifier.height(6.dp))
-        Text(
-            body,
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            textAlign = TextAlign.Center,
-        )
-    }
-}
-
-/** Levels and tags the file actually contains, with their counts. Never a hardcoded list. */
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-private fun LogFilterSheet(
-    state: LogPaneState,
-    onDismiss: () -> Unit,
-    onToggleLevel: (LogLevel) -> Unit,
-    onToggleWriter: (Int) -> Unit,
-    writerLabel: (Int) -> String,
-    onToggleTag: (String) -> Unit,
-    onClear: () -> Unit,
-) {
-    val sheetState = rememberBottomSheetState(initialValue = SheetValue.Hidden)
-    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = sheetState) {
-        LocalDialogLocalizer.current {
-            Column(
-                Modifier.verticalScroll(rememberScrollState())
-                    .padding(horizontal = 20.dp)
-                    .padding(bottom = 24.dp)
-            ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Text(
-                        stringResource(R.string.logs_filter_levels),
-                        style = MaterialTheme.typography.titleSmall,
-                    )
-                    TextButton(onClick = onClear) {
-                        Text(stringResource(R.string.logs_filter_clear))
-                    }
-                }
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    LogLevel.selectable.forEach { level ->
-                        val count = state.facets?.levels?.get(level) ?: 0
-                        FilterChip(
-                            selected = level in state.query.levels,
-                            onClick = { onToggleLevel(level) },
-                            // A chosen level stays clickable even at zero: the other facets can
-                            // count it out, and a chip that cannot be pressed cannot be unset.
-                            enabled = state.facets == null || count > 0 || level in state.query.levels,
-                            label = { Text(level.char.toString(), style = Mono) },
-                        )
-                    }
-                }
-
-                // Whoever wrote the line, where the host can say. Chips like the levels rather than
-                // a single choice like the tags: reading two applications against each other is the
-                // ordinary case, and each one is switched off the way it was switched on.
-                // Counted under the other categories, so this lists what the rest of the filter
-                // leaves available -- with one exception: a chosen chip stays whatever its count,
-                // since a filter the reader set has to remain visible to be unset.
-                val writers =
-                    state.facets?.writers.orEmpty().filter {
-                        it.count > 0 || it.uid in state.query.uids
-                    }
-                if (writers.isNotEmpty()) {
-                    Spacer(Modifier.height(16.dp))
-                    Text(
-                        stringResource(R.string.logs_filter_writers),
-                        style = MaterialTheme.typography.titleSmall,
-                    )
-                    Spacer(Modifier.height(8.dp))
-                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        writers.forEach { writer ->
-                            FilterChip(
-                                selected = writer.uid in state.query.uids,
-                                onClick = { onToggleWriter(writer.uid) },
-                                label = {
-                                    // The count is the half that must survive a long name, so the
-                                    // name is what gives way: a chip is one line tall and a wrapped
-                                    // label would push the number out of it.
-                                    Row(verticalAlignment = Alignment.CenterVertically) {
-                                        Text(
-                                            writerLabel(writer.uid),
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis,
-                                            modifier = Modifier.weight(1f, fill = false),
-                                        )
-                                        Spacer(Modifier.width(8.dp))
-                                        Text(writer.count.toString(), style = Mono)
-                                    }
-                                },
-                            )
-                        }
-                    }
-                }
-
-                Spacer(Modifier.height(16.dp))
-                Text(
-                    stringResource(R.string.logs_filter_tags),
-                    style = MaterialTheme.typography.titleSmall,
-                )
-                Spacer(Modifier.height(8.dp))
-                val facets = state.facets
-                if (facets == null) {
-                    Text(
-                        stringResource(R.string.logs_filter_scanning),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                } else {
-                    val tags = facets.tags.filter { it.second > 0 || it.first in state.query.tags }
-                    if (tags.isEmpty()) {
-                        // The rest of the filter can leave no tag at all, and a fixed-height list
-                        // would answer that with 280dp of nothing.
-                        Text(
-                            stringResource(R.string.logs_filter_none),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
-                    LazyColumn(modifier = Modifier.height(if (tags.isEmpty()) 0.dp else 280.dp)) {
-                        items(tags, key = { it.first }) { (tag, count) ->
-                            Row(
-                                modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                FilterChip(
-                                    selected = tag in state.query.tags,
-                                    onClick = { onToggleTag(tag) },
-                                    label = { Text(tag, style = Mono) },
-                                )
-                                Spacer(Modifier.width(10.dp))
-                                Text(
-                                    count.toString(),
-                                    style = Mono,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
-/** The copy and icon for a reset row/dialog, chosen by which reset the host offers. */
-private class ResetCopy(
-    val label: Int,
-    val summary: Int,
-    val title: Int,
-    val body: Int,
-    val confirm: Int,
-    val done: Int,
-    val unreachable: Int,
-    val icon: ImageVector,
-)
-
-private fun resetCopy(kind: LogResetKind): ResetCopy =
-    when (kind) {
-        LogResetKind.ROTATE ->
-            ResetCopy(
-                label = R.string.logs_rotate,
-                summary = R.string.logs_rotate_summary,
-                title = R.string.logs_rotate_title,
-                body = R.string.logs_rotate_body,
-                confirm = R.string.logs_rotate_confirm,
-                done = R.string.logs_rotate_done,
-                unreachable = R.string.logs_rotate_unreachable,
-                icon = Icons.Rounded.RestartAlt,
-            )
-        LogResetKind.CLEAR ->
-            ResetCopy(
-                label = R.string.logs_clear,
-                summary = R.string.logs_clear_summary,
-                title = R.string.logs_clear_title,
-                body = R.string.logs_clear_body,
-                confirm = R.string.logs_clear_confirm,
-                done = R.string.logs_clear_done,
-                unreachable = R.string.logs_clear_unreachable,
-                icon = Icons.Rounded.DeleteSweep,
-            )
-    }
-
 /** How often the live tail polls for new lines while the reader is following the end. */
-private const val LIVE_TAIL_INTERVAL_MS = 2_000L
+internal const val LIVE_TAIL_INTERVAL_MS = 2_000L
 
-private fun shareFile(context: Context, uri: Uri, mimeType: String) {
+internal fun shareFile(context: Context, uri: Uri, mimeType: String) {
     val intent =
         Intent(Intent.ACTION_SEND).apply {
             type = mimeType

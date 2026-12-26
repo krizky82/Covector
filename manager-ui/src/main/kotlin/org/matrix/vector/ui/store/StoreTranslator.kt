@@ -8,6 +8,7 @@ import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.sync.Semaphore
@@ -37,38 +38,28 @@ object StoreTranslator {
             .build()
     }
 
-    private val textCacheLock = Any()
-    private val cache =
-        object : LinkedHashMap<Pair<String, String>, String>(64, 0.75f, true) {
-            override fun removeEldestEntry(eldest: MutableMap.MutableEntry<Pair<String, String>, String>?): Boolean =
-                size > MAX_TEXT_CACHE
-        }
+    private class LruCache<K, V>(private val maxSize: Int) {
+        private val lock = Any()
+        private val map =
+            object : LinkedHashMap<K, V>(maxSize.coerceAtMost(64), 0.75f, true) {
+                override fun removeEldestEntry(eldest: MutableMap.MutableEntry<K, V>?): Boolean =
+                    size > maxSize
+            }
 
-    private val htmlCacheLock = Any()
-    private val htmlCache =
-        object : LinkedHashMap<Pair<String, String>, String>(16, 0.75f, true) {
-            override fun removeEldestEntry(eldest: MutableMap.MutableEntry<Pair<String, String>, String>?): Boolean =
-                size > MAX_HTML_CACHE
+        operator fun get(key: K): V? = synchronized(lock) { map[key] }
+
+        operator fun set(key: K, value: V) {
+            synchronized(lock) { map[key] = value }
         }
+    }
+
+    private val textCache = LruCache<Pair<String, String>, String>(MAX_TEXT_CACHE)
+    private val htmlCache = LruCache<Pair<String, String>, String>(MAX_HTML_CACHE)
 
     // Matches HTML tags (<...>) including attributes and closing tags.
     private val TAG_REGEX = Regex("<[^>]+>")
     private val SKIP_OPEN_REGEX = Regex("^<\\s*(script|style|pre|code)(\\s|>|$)", RegexOption.IGNORE_CASE)
     private val SKIP_CLOSE_REGEX = Regex("^<\\s*/\\s*(script|style|pre|code)\\s*>", RegexOption.IGNORE_CASE)
-
-    private fun getCachedText(key: Pair<String, String>): String? =
-        synchronized(textCacheLock) { cache[key] }
-
-    private fun putCachedText(key: Pair<String, String>, value: String) {
-        synchronized(textCacheLock) { cache[key] = value }
-    }
-
-    private fun getCachedHtml(key: Pair<String, String>): String? =
-        synchronized(htmlCacheLock) { htmlCache[key] }
-
-    private fun putCachedHtml(key: Pair<String, String>, value: String) {
-        synchronized(htmlCacheLock) { htmlCache[key] = value }
-    }
 
     private suspend fun Call.await(): Response =
         suspendCancellableCoroutine { cont ->
@@ -95,7 +86,7 @@ object StoreTranslator {
         if (trimmed.isEmpty()) return Result.success(text)
         val lang = targetLang.ifBlank { "en" }
         val key = lang to trimmed
-        getCachedText(key)?.let { return Result.success(it) }
+        textCache[key]?.let { return Result.success(it) }
 
         return try {
             val url =
@@ -119,7 +110,7 @@ object StoreTranslator {
                         sb.toString().ifBlank { trimmed }
                     }
                 }
-            putCachedText(key, translated)
+            textCache[key] = translated
             Result.success(translated)
         } catch (e: CancellationException) {
             throw e
@@ -136,7 +127,7 @@ object StoreTranslator {
         if (html.isBlank()) return Result.success(html)
         val lang = targetLang.ifBlank { "en" }
         val cacheKey = lang to html
-        getCachedHtml(cacheKey)?.let { return Result.success(it) }
+        htmlCache[cacheKey]?.let { return Result.success(it) }
 
         return try {
             val result =
@@ -190,7 +181,7 @@ object StoreTranslator {
                                     }
                                 }
                             }
-                            .forEach { it.await() }
+                            .awaitAll()
                     }
 
                     for ((partIdx, trimmed) in translatable) {
@@ -204,7 +195,7 @@ object StoreTranslator {
                     val assembled = parts.joinToString("")
                     // Cache only complete translations so transient partial failures can retry.
                     if (map.size == unique.size) {
-                        putCachedHtml(cacheKey, assembled)
+                        htmlCache[cacheKey] = assembled
                     }
                     assembled
                 }

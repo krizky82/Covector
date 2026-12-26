@@ -84,7 +84,7 @@ import java.util.Locale
 
 /** The reader's current locale, for formatting dates that are stored as machine timestamps. */
 @Composable
-private fun currentLocale(): Locale = LocalConfiguration.current.locales[0]
+internal fun currentLocale(): Locale = LocalConfiguration.current.locales[0]
 
 /**
  * The Store: what else there is to install.

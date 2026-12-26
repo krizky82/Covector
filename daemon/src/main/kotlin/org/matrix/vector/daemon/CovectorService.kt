@@ -486,14 +486,18 @@ object CovectorService : ICovectorDaemon.Stub() {
             // looking at two more questions, both still approvable. Each withdrawn request is
             // answered in its own right, because each of them was asked in its own right.
             NotificationManager.withdrawScopeRequests(packageName).forEach { pending ->
-              runCatching { pending.onScopeRequestFailed("Request blocked by configuration") }
+              try {
+                pending.onScopeRequestFailed("Request blocked by configuration")
+              } catch (_: Throwable) {}
             }
             // Last, and caught, because this is the only call here that reaches into the module's
             // process: it may be gone by now, and neither the preference write nor the withdrawal
             // above must be lost to a dead binder. They can fail in their own ways — the write goes
             // through a SQLite transaction — which is why the whole branch runs inside runCatching
             // as well.
-            runCatching { iCallback.onScopeRequestFailed("Request blocked by configuration") }
+            try {
+              iCallback.onScopeRequestFailed("Request blocked by configuration")
+            } catch (_: Throwable) {}
             return@runCatching
           }
 
@@ -569,7 +573,11 @@ object CovectorService : ICovectorDaemon.Stub() {
           }
         }
         // onScopeRequestFailed declares @NonNull, and Throwable.message is frequently null.
-        .onFailure { runCatching { iCallback.onScopeRequestFailed(it.message ?: it.toString()) } }
+        .onFailure {
+          try {
+            iCallback.onScopeRequestFailed(it.message ?: it.toString())
+          } catch (_: Throwable) {}
+        }
 
     // Only this one request goes; a module that asked more than once has a prompt still open for
     // each of its other requests, and they are answered on their own.

@@ -2,8 +2,6 @@ package org.matrix.vector.daemon.data
 
 import android.content.res.AssetManager
 import android.content.res.Resources
-import android.os.Binder
-import android.os.Build
 import android.os.ParcelFileDescriptor
 import android.os.Process
 import android.os.RemoteException
@@ -16,27 +14,17 @@ import android.util.Log
 import hidden.HiddenApiBridge
 import java.io.File
 import java.io.FileInputStream
-import java.io.InputStream
 import java.nio.channels.FileChannel
 import java.nio.file.Files
-import java.nio.file.LinkOption
 import java.nio.file.Path
 import java.nio.file.Paths
 import java.nio.file.StandardOpenOption
 import java.nio.file.attribute.PosixFilePermissions
-import java.time.Instant
-import java.time.ZoneId
-import java.time.format.DateTimeFormatter
-import java.util.Properties
-import java.util.zip.ZipEntry
 import java.util.zip.ZipFile
-import java.util.zip.ZipOutputStream
 import kotlin.io.path.exists
 import kotlin.io.path.isDirectory
 import org.matrix.vector.ipc.ModuleCode
-import org.matrix.vector.daemon.BuildConfig
 import org.matrix.vector.daemon.env.HyosProtocol
-import org.matrix.vector.daemon.utils.ObfuscationManager
 
 private const val TAG = "CovectorFileSystem"
 
@@ -92,7 +80,6 @@ object FileSystem {
 
   @Volatile private var preloadDex: SharedMemory? = null
 
-  private val formatter = DateTimeFormatter.ISO_LOCAL_DATE_TIME.withZone(ZoneId.systemDefault())
   private val lockPath: Path = basePath.resolve("lock")
 
   init {
@@ -229,8 +216,12 @@ object FileSystem {
           Runtime.getRuntime()
               .addShutdownHook(
                   Thread {
-                    runCatching { lock.release() }
-                    runCatching { channel.close() }
+                    try {
+                      lock.release()
+                    } catch (_: Throwable) {}
+                    try {
+                      channel.close()
+                    } catch (_: Throwable) {}
                   })
           true
         }
@@ -278,240 +269,32 @@ object FileSystem {
     @Suppress("DEPRECATION") Resources(am, null, null)
   }
 
-  /** Loads a single DEX file into SharedMemory, optionally applying obfuscation. */
-  private fun readDex(inputStream: InputStream, obfuscate: Boolean): SharedMemory {
-    val bytes = inputStream.readBytes()
-    var memory = SharedMemory.create(null, bytes.size)
-    val byteBuffer = memory.mapReadWrite()
-    byteBuffer.put(bytes)
-    SharedMemory.unmap(byteBuffer)
-
-    if (obfuscate) {
-      val newMemory = ObfuscationManager.obfuscateDex(memory)
-      if (memory !== newMemory) {
-        memory.close()
-        memory = newMemory
-      }
-    }
-    memory.setProtect(OsConstants.PROT_READ)
-    return memory
-  }
-
   /**
    * The packages a module claims, when its module.prop fixes the scope. Null when it does not, so
    * a caller can tell "claims nothing" from "claims no restriction".
-   *
-   * staticScope is documented as "the module scope is fixed and users should not apply the module
-   * on apps outside the scope list". Enforcing that in the manager alone leaves the socket CLI, a
-   * backup restore and the module's own requestScope walking straight past it, so the daemon has
-   * to know about it too.
    */
-  fun readStaticScope(apkPath: String): Set<String>? =
-      runCatching { ZipFile(File(apkPath)).use { zip -> readStaticScope(zip) } }
-          .onFailure { Log.w(TAG, "Cannot read the scope list of $apkPath", it) }
-          .getOrNull()
+  fun readStaticScope(apkPath: String): Set<String>? = ModuleLoader.readStaticScope(apkPath)
 
   /** Same rule as above, for a caller that already has the APK open. The caller closes it. */
-  fun readStaticScope(zip: ZipFile): Set<String>? =
-      runCatching {
-            val props =
-                Properties().apply {
-                  zip.getEntry("META-INF/xposed/module.prop")?.let { entry ->
-                    runCatching { zip.getInputStream(entry).use { load(it) } }
-                  }
-                }
-            if (!props.getProperty("staticScope").toBoolean()) return@runCatching null
-            val claimed =
-                zip.getEntry("META-INF/xposed/scope.list")?.let { entry ->
-                  zip.getInputStream(entry).bufferedReader().useLines { lines ->
-                    lines.map { it.trim() }.filter { it.isNotEmpty() }.toSet()
-                  }
-                } ?: emptySet()
-            // staticScope=true with no scope.list is a packaging mistake: enforcing it would make
-            // the module hook nothing and prune the user's rows. Ignore it, as the manager does.
-            if (claimed.isEmpty()) {
-              Log.w(TAG, "$zip fixes its scope but names nothing; ignoring staticScope")
-              return@runCatching null
-            }
-            claimed
-          }
-          .onFailure { Log.w(TAG, "Cannot read the scope list of $zip", it) }
-          .getOrNull()
+  fun readStaticScope(zip: ZipFile): Set<String>? = ModuleLoader.readStaticScope(zip)
 
   /** Parses the module APK, extracts init lists, and loads DEXes into SharedMemory. */
-  fun loadModule(apkPath: String, obfuscate: Boolean): ModuleLoad {
-    val file = File(apkPath)
-    if (!file.exists()) return ModuleLoad.Unusable
+  fun loadModule(apkPath: String, obfuscate: Boolean): ModuleLoad =
+      ModuleLoader.loadModule(apkPath, obfuscate)
 
-    val preLoadedApk = ModuleCode()
-    val preLoadedDexes = mutableListOf<SharedMemory>()
-    val moduleClassNames = mutableListOf<String>()
-    val moduleLibraryNames = mutableListOf<String>()
-    var isLegacy = false
-    var exceptionPassthrough = false
-    var targetApiVersion = 0
-    var autoHotReload = false
+  fun moveLogDir() = LogExporter.moveLogDir()
 
-    runCatching {
-          ZipFile(file).use { zip ->
-            // module.prop is specified as Java Properties format. Parsing it by hand mishandles
-            // ':' as a separator, '!' comments, escapes and line continuations, and the manager
-            // app already reads the same file with Properties.load.
-            val props =
-                Properties().apply {
-                  zip.getEntry("META-INF/xposed/module.prop")?.let { entry ->
-                    // Properties.load rejects a malformed \uXXXX escape, which the old hand-rolled
-                    // parser tolerated. Keep that tolerance: a bad module.prop must not make the
-                    // APK unloadable, not least because a legacy module is selected by
-                    // assets/xposed_init and needs no module.prop at all.
-                    runCatching { zip.getInputStream(entry).use { load(it) } }
-                        .onFailure { Log.w(TAG, "Malformed module.prop in $apkPath", it) }
-                  }
-                }
+  fun getPropsPath(): File = LogExporter.getPropsPath()
 
-            val hasModernNative = zip.getEntry("META-INF/xposed/native_init.list") != null
-            val hasLegacyNative = zip.getEntry("assets/native_init") != null
-            val targetApi = leadingInt(props.getProperty("targetApiVersion"))
-            targetApiVersion = targetApi
-            autoHotReload = props.getProperty("autoHotReload")?.trim().toBoolean()
-            // The module-wide mode ExceptionMode.DEFAULT resolves to. Anything that is not
-            // "passthrough" - absent, misspelled, or an explicit "protective" - keeps the
-            // protective default the API specifies.
-            exceptionPassthrough =
-                props.getProperty("exceptionMode")?.trim().equals("passthrough", true)
-
-            val hasLegacyFile = zip.getEntry("assets/xposed_init") != null
-
-            // Determine Loading Strategy based on Priority: API 101+ > Legacy > API 100
-            val strategy =
-                when {
-                  targetApi >= 101 -> "MODERN"
-                  hasLegacyFile || hasLegacyNative -> "LEGACY"
-                  targetApi == 100 -> "UNSUPPORTED" // API 100 is dropped
-                  hasModernNative -> "MODERN_NATIVE" // native-only module, no DEX or Java entry
-                  else -> "NONE"
-                }
-
-            // Helper to read the list files
-            fun readList(name: String, dest: MutableList<String>) {
-              zip.getEntry(name)?.let { entry ->
-                zip.getInputStream(entry).bufferedReader().useLines { lines ->
-                  lines
-                      .map { it.trim() }
-                      .filter { it.isNotEmpty() && !it.startsWith("#") }
-                      .forEach { dest.add(it) }
-                }
-              }
-            }
-
-            when (strategy) {
-              "MODERN" -> {
-                isLegacy = false
-                readList("META-INF/xposed/java_init.list", moduleClassNames)
-                readList("META-INF/xposed/native_init.list", moduleLibraryNames)
-              }
-              "LEGACY" -> {
-                isLegacy = true
-                readList("assets/xposed_init", moduleClassNames)
-                readList("assets/native_init", moduleLibraryNames)
-              }
-              "MODERN_NATIVE" -> {
-                isLegacy = false
-                readList("META-INF/xposed/native_init.list", moduleLibraryNames)
-              }
-              "UNSUPPORTED" -> {
-                Log.w(TAG, "Module $apkPath uses API 100 which is no longer supported.")
-                return ModuleLoad.UnsupportedApi
-              }
-              else -> return ModuleLoad.Unusable // No valid init files found
-            }
-
-            // A HyperOS module may declare only native_init entries (no Java entry class and no
-            // DEX). It is still a valid module: the native runtime loads its libraries directly.
-            if (moduleClassNames.isEmpty() && moduleLibraryNames.isEmpty()) return ModuleLoad.Unusable
-
-            // Read DEX files
-            var secondary = 1
-            while (true) {
-              val entryName = if (secondary == 1) "classes.dex" else "classes$secondary.dex"
-              val dexEntry = zip.getEntry(entryName) ?: break
-              zip.getInputStream(dexEntry).use { preLoadedDexes.add(readDex(it, obfuscate)) }
-              secondary++
-            }
-          }
-        }
-        .onFailure {
-          Log.e(TAG, "Failed to load module $apkPath", it)
-          return ModuleLoad.Unusable
-        }
-
-    if (preLoadedDexes.isEmpty() && moduleLibraryNames.isEmpty()) return ModuleLoad.Unusable
-
-    // Apply obfuscation
-    if (obfuscate) {
-      val signatures = ObfuscationManager.getSignatures()
-      for (i in moduleClassNames.indices) {
-        val s = moduleClassNames[i]
-        signatures.entries
-            .firstOrNull { s.startsWith(it.key) }
-            ?.let { moduleClassNames[i] = s.replace(it.key, it.value) }
-      }
-    }
-
-    preLoadedApk.apply {
-      this.preLoadedDexes = preLoadedDexes
-      this.moduleClassNames = moduleClassNames
-      this.moduleLibraryNames = moduleLibraryNames
-      this.legacy = isLegacy
-      this.exceptionPassthrough = exceptionPassthrough
-      this.targetApiVersion = targetApiVersion
-      this.autoHotReload = autoHotReload
-    }
-
-    return ModuleLoad.Loaded(preLoadedApk)
-  }
-
-  /** Safely creates the log directory. If a file exists with the same name, it deletes it first. */
-  private fun createLogDirPath() {
-    if (!Files.isDirectory(logDirPath, LinkOption.NOFOLLOW_LINKS)) {
-      logDirPath.toFile().deleteRecursively()
-    }
-    Files.createDirectories(logDirPath)
-  }
-
-  /**
-   * Rotates the log directory by clearing file attributes (chattr 0), deleting the old backup, and
-   * renaming the current log directory to the backup.
-   */
-  fun moveLogDir() {
-    runCatching {
-          if (Files.exists(logDirPath)) {
-            if (chattr0(logDirPath)) {
-              // Kotlin's deleteRecursively replaces the verbose Java SimpleFileVisitor
-              oldLogDirPath.toFile().deleteRecursively()
-              Files.move(logDirPath, oldLogDirPath)
-            }
-          }
-          Files.createDirectories(logDirPath)
-        }
-        .onFailure { Log.e(TAG, "Failed to move log directory", it) }
-  }
-
-  fun getPropsPath(): File {
-    createLogDirPath()
-    return logDirPath.resolve("props.txt").toFile()
-  }
-
-  fun getKmsgPath(): File {
-    createLogDirPath()
-    return logDirPath.resolve("kmsg.log").toFile()
-  }
+  fun getKmsgPath(): File = LogExporter.getKmsgPath()
 
   @Synchronized
   fun getPreloadDex(obfuscate: Boolean): SharedMemory? {
     if (preloadDex == null) {
       runCatching {
-            FileInputStream("framework/covector.dex").use { preloadDex = readDex(it, obfuscate) }
+            FileInputStream("framework/covector.dex").use {
+              preloadDex = ModuleLoader.readDex(it, obfuscate)
+            }
           }
           .onFailure { Log.e(TAG, "Failed to load framework dex", it) }
     }
@@ -565,241 +348,22 @@ object FileSystem {
    * module still loads and only its native part fails, exactly as it does today.
    */
   fun stageNativeLibraries(root: Path, packageName: String, apkPath: String): String? =
-      runCatching {
-            check(packageName.isNotBlank() && packageName != "." && ".." !in packageName && '/' !in packageName && '\\' !in packageName)
-            val apk = File(apkPath)
-            val dir = root.resolve("lib").resolve(packageName)
+      ModuleLoader.stageNativeLibraries(root, packageName, apkPath)
 
-            // Re-extract only when the APK behind the copy changed. Getting this wrong in the
-            // lenient direction would leave system_server running a module's superseded native
-            // code, so the framework's own version is part of the stamp as well.
-            val stamp = "${apk.length()}:${apk.lastModified()}:${BuildConfig.VERSION_CODE}"
-            val stampFile = dir.resolve(".stamp").toFile()
-            if (stampFile.isFile && stampFile.readText() == stamp) return@runCatching dir.toString()
-
-            val abis =
-                if (Process.is64Bit()) Build.SUPPORTED_64_BIT_ABIS else Build.SUPPORTED_32_BIT_ABIS
-
-            ZipFile(apk).use { zip ->
-              val libraries =
-                  zip.entries().asSequence().filter { !it.isDirectory && it.name.endsWith(".so") }
-                      .toList()
-              // A module built for several ABIs keeps them in sibling directories, and only the one
-              // this process could load is worth copying.
-              val abi =
-                  abis.firstOrNull { abi -> libraries.any { it.name.startsWith("lib/$abi/") } }
-                      ?: return@runCatching null
-
-              dir.toFile().deleteRecursively()
-              Files.createDirectories(dir)
-
-              libraries
-                  .filter { it.name.startsWith("lib/$abi/") }
-                  .forEach { entry ->
-                    val target = dir.resolve(entry.name.substringAfterLast('/'))
-                    zip.getInputStream(entry).use { input ->
-                      Files.newOutputStream(target).use { input.copyTo(it) }
-                    }
-                    Os.chmod(target.toString(), "644".toInt(8))
-                  }
-
-              stampFile.writeText(stamp)
-              // The daemon runs with a zero umask, so every mode here is set rather than inherited.
-              Os.chmod(stampFile.absolutePath, "644".toInt(8))
-              // The misc root is searchable but not listable; the staged tree keeps that shape, and
-              // the label is what actually decides whether system_server may map these files.
-              Os.chmod(dir.parent.toString(), "711".toInt(8))
-              Os.chmod(dir.toString(), "711".toInt(8))
-              setSelinuxContextRecursive(dir, "u:object_r:xposed_data:s0")
-              SELinux.setFileContext(dir.parent.toString(), "u:object_r:xposed_data:s0")
-              dir.toString()
-            }
-          }
-          .onFailure { Log.e(TAG, "Failed to stage the native libraries of $packageName", it) }
-          .getOrNull()
-
-  /**
-   * Drops staged libraries belonging to modules that are no longer bound for system_server, so an
-   * uninstalled or rescoped module does not leave a copy of its native code behind for good.
-   */
-  fun pruneStagedNativeLibraries(root: Path?, keep: Set<String>) {
-    if (root == null) return
-    runCatching {
-          val libRoot = root.resolve("lib")
-          if (!libRoot.isDirectory()) return
-          Files.list(libRoot).use { stream ->
-            stream
-                .filter { it.fileName.toString() !in keep }
-                .forEach { path ->
-                  // Remove the link itself, never its target, if a staged entry was replaced.
-                  if (Files.isSymbolicLink(path)) Files.deleteIfExists(path)
-                  else path.toFile().deleteRecursively()
-                }
-          }
-        }
-        .onFailure { Log.e(TAG, "Failed to prune staged native libraries", it) }
-  }
+  fun pruneStagedNativeLibraries(root: Path?, keep: Set<String>) =
+      ModuleLoader.pruneStagedNativeLibraries(root, keep)
 
   fun toGlobalNamespace(path: String): File {
     return if (path.startsWith("/")) File("/proc/1/root", path) else File("/proc/1/root/$path")
   }
 
-  fun getLogs(zipFd: ParcelFileDescriptor) {
-    runCatching {
-          ZipOutputStream(java.io.FileOutputStream(zipFd.fileDescriptor)).use { os ->
-            // The commit, not just the version code: the code is the commit count on master, so
-            // every branch build at the same depth wears the number of an official build it was
-            // never made from. Without it an attached archive cannot be tied to a binary.
-            val comment =
-                "Covector ${BuildConfig.BUILD_TYPE} ${BuildConfig.VERSION_NAME} " +
-                    "(${BuildConfig.VERSION_CODE}) ${BuildConfig.VERSION_HASH}"
-            os.setComment(comment)
-            os.setLevel(java.util.zip.Deflater.BEST_COMPRESSION)
+  fun getLogs(zipFd: ParcelFileDescriptor) = LogExporter.getLogs(zipFd)
 
-            fun addFile(name: String, file: File) {
-              if (!file.exists() || !file.isFile) return
-              runCatching {
-                    os.putNextEntry(ZipEntry(name))
-                    file.inputStream().use { it.copyTo(os) }
-                    os.closeEntry()
-                  }
-                  .onFailure { Log.e(TAG, "Failed to export $file as $name", it) }
-            }
+  fun listLogParts(verbose: Boolean): List<String> = LogExporter.listLogParts(verbose)
 
-            fun addDir(basePath: String, dir: File) {
-              if (!dir.exists() || !dir.isDirectory) return
-              dir.walkTopDown()
-                  .filter { it.isFile }
-                  .forEach { file ->
-                    val relativePath = dir.toPath().relativize(file.toPath()).toString()
-                    val entryName =
-                        if (basePath.isEmpty()) relativePath else "$basePath/$relativePath"
-                    addFile(entryName, file)
-                  }
-            }
+  fun openLogPart(verbose: Boolean, name: String): File? = LogExporter.openLogPart(verbose, name)
 
-            fun addProcOutput(name: String, vararg cmd: String) {
-              runCatching {
-                val proc = ProcessBuilder(*cmd).start()
-                os.putNextEntry(ZipEntry(name))
-                proc.inputStream.use { it.copyTo(os) }
-                os.closeEntry()
-              }
-            }
+  fun getNewVerboseLogPath(): File = LogExporter.getNewVerboseLogPath()
 
-            // Gather system crash traces
-            addDir("tombstones", File("/data/tombstones"))
-            addDir("anr", File("/data/anr"))
-            addDir(
-                "crash_shell",
-                File("/data/data/${BuildConfig.MANAGER_INJECTED_PKG_NAME}/cache/crash"))
-            addDir(
-                "crash_manager",
-                File("/data/data/${BuildConfig.DEFAULT_MANAGER_PACKAGE_NAME}/cache/crash"))
-
-            // Gather system logs directly via shell
-            addProcOutput("full.log", "logcat", "-b", "all", "-d")
-            addProcOutput("dmesg.log", "dmesg")
-
-            // Gather system module states safely
-            val magiskDataDir = File("/data/adb/modules")
-            if (magiskDataDir.exists() && magiskDataDir.isDirectory) {
-              magiskDataDir.listFiles()?.forEach { moduleDir ->
-                val modName = moduleDir.name
-                listOf("module.prop", "remove", "disable", "update", "sepolicy.rule").forEach {
-                  addFile("modules/$modName/$it", File(moduleDir, it))
-                }
-              }
-            }
-
-            // Gather memory/mount info for daemon and caller
-            val proc = File("/proc")
-            arrayOf("self", Binder.getCallingPid().toString()).forEach { pid ->
-              val pidPath = File(proc, pid)
-              listOf("maps", "mountinfo", "status").forEach {
-                addFile("proc/$pid/$it", File(pidPath, it))
-              }
-            }
-
-            // Gather Database and Scopes
-            addFile("modules_config.db", dbPath)
-            runCatching {
-                  val scopes = ConfigCache.state.scopes
-                  Log.d(TAG, "Exporting scopes for ${scopes.size} targets")
-                  os.putNextEntry(ZipEntry("scopes.txt"))
-                  scopes.forEach { (scope, modules) ->
-                    os.write("${scope.processName}/${scope.uid}\n".toByteArray())
-                    modules.forEach { mod ->
-                      os.write("\t${mod.packageName}\n".toByteArray())
-                      mod.code?.moduleClassNames?.forEach { cn ->
-                        os.write("\t\t$cn\n".toByteArray())
-                      }
-                      mod.code?.moduleLibraryNames?.forEach { ln ->
-                        os.write("\t\t$ln\n".toByteArray())
-                      }
-                    }
-                  }
-                  os.closeEntry()
-                }
-                .onFailure { Log.e(TAG, "Failed to export module scopes", it) }
-
-            // Gather daemon logs
-            addDir("log", logDirPath.toFile())
-            addDir("log.old", oldLogDirPath.toFile())
-          }
-        }
-        .onFailure { Log.e(TAG, "Failed to export logs", it) }
-        .also { runCatching { zipFd.close() } }
-  }
-
-  private fun getNewLogFileName(prefix: String): String {
-    return "${prefix}_${formatter.format(Instant.now())}.log"
-  }
-
-  /**
-   * The parts still on disk for one of the two logs, oldest first.
-   *
-   * Read from the directory rather than from LogcatMonitor's LRU so that a manager opened after a
-   * daemon restart still sees the history: the LRU is rebuilt empty, the files are not.
-   */
-  fun listLogParts(verbose: Boolean): List<String> {
-    val prefix = if (verbose) "verbose_" else "modules_"
-    return runCatching {
-          logDirPath
-              .toFile()
-              .listFiles { file -> file.isFile && file.name.startsWith(prefix) && file.name.endsWith(".log") }
-              ?.map { it.name }
-              // The names carry an ISO-8601 timestamp, so lexicographic order is chronological.
-              ?.sorted()
-              .orEmpty()
-        }
-        .getOrDefault(emptyList())
-  }
-
-  /**
-   * Opens one part by name.
-   *
-   * The name arrives from an unprivileged process and is used to build a path inside a directory
-   * only root can read, so it is never trusted: it has to be one of the names [listLogParts] just
-   * returned, which rules out traversal and anything outside the log directory by construction
-   * rather than by pattern-matching for "..".
-   */
-  fun openLogPart(verbose: Boolean, name: String): File? {
-    if (name !in listLogParts(verbose)) return null
-    return logDirPath.resolve(name).toFile().takeIf { it.isFile }
-  }
-
-  fun getNewVerboseLogPath(): File {
-    createLogDirPath()
-    return logDirPath.resolve(getNewLogFileName("verbose")).toFile()
-  }
-
-  fun getNewModulesLogPath(): File {
-    createLogDirPath()
-    return logDirPath.resolve(getNewLogFileName("modules")).toFile()
-  }
-
-  // Matches the manager's leading-integer parsing, including values such as "101.0".
-  private fun leadingInt(value: String?): Int =
-      value?.trim()?.takeWhile { it.isDigit() }?.toIntOrNull() ?: 0
+  fun getNewModulesLogPath(): File = LogExporter.getNewModulesLogPath()
 }

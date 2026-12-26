@@ -21,7 +21,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.unit.dp
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.ui.draw.drawBehind
 import com.kyant.backdrop.backdrops.layerBackdrop
 import com.kyant.backdrop.backdrops.rememberLayerBackdrop
 import com.kyant.backdrop.drawBackdrop
@@ -202,13 +201,10 @@ fun CovectorApp() {
                         )
                     }
                 else null
-            Box(
-                Modifier.fillMaxSize()
-                    .then(
-                        if (bgBrush != null) Modifier.background(bgBrush)
-                        else Modifier.background(bgColor)
-                    )
-            ) {
+            val bgModifier =
+                if (bgBrush != null) Modifier.background(bgBrush)
+                else Modifier.background(bgColor)
+            Box(Modifier.fillMaxSize().then(bgModifier)) {
                 Box(Modifier.fillMaxSize().layerBackdrop(backdrop)) {
                 NavDisplay(
                     backStack = navigator.backStack,

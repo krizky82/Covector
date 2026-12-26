@@ -112,12 +112,36 @@ object NotificationManager {
     }
   }
 
-  private fun getNotificationIcon(): Icon {
-    return Icon.createWithBitmap(getBitmap(R.drawable.ic_covector_notification))
+  private val smallIcon: Icon by lazy {
+    Icon.createWithBitmap(getBitmap(R.drawable.ic_covector_notification))
   }
 
-  private fun getLargeNotificationIcon(): Icon {
-    return Icon.createWithBitmap(getBitmap(R.drawable.ic_covector_notification_large))
+  private val covectorAppIcon: Icon by lazy {
+    Icon.createWithBitmap(getBitmap(R.drawable.ic_covector_notification_large))
+  }
+
+  private fun baseNotificationBuilder(context: Context, channelId: String): Notification.Builder =
+      Notification.Builder(context, channelId)
+          .setSmallIcon(smallIcon)
+          .setColor(0xFF14B8A6.toInt())
+
+  private fun Notification.Builder.buildCovector(): Notification =
+      build().apply {
+        extras.putString("android.substName", BuildConfig.FRAMEWORK_NAME)
+        // HyperOS/MIUI SystemUI reads miui.appIcon to replace the sender app icon (wrench).
+        extras.putParcelable("miui.appIcon", covectorAppIcon)
+      }
+
+  private fun cancelWithTag(tag: String?, notifId: Int, onError: ((Throwable) -> Unit)? = null) {
+    try {
+      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+        nm?.cancelNotificationWithTag("android", "android", tag, notifId, 0)
+      } else {
+        nm?.cancelNotificationWithTag("android", tag, notifId, 0)
+      }
+    } catch (t: Throwable) {
+      onError?.invoke(t)
+    }
   }
 
   fun notifyStatusNotification() {
@@ -128,36 +152,21 @@ object NotificationManager {
             context, 1, intent, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
 
     val notif =
-        Notification.Builder(context, STATUS_CHANNEL_ID)
+        baseNotificationBuilder(context, STATUS_CHANNEL_ID)
             .setContentTitle(context.getString(R.string.vector_running_notification_title))
             .setContentText(context.getString(R.string.vector_running_notification_content))
-            .setSmallIcon(getNotificationIcon())
-            .setColor(0xFF14B8A6.toInt())
             .setContentIntent(pi)
             .setVisibility(Notification.VISIBILITY_SECRET)
             .setOngoing(true)
-            .build()
-            .apply {
-              extras.putString("android.substName", BuildConfig.FRAMEWORK_NAME)
-              // HyperOS/MIUI SystemUI reads miui.appIcon to replace the sender app icon (wrench).
-              extras.putParcelable("miui.appIcon", getLargeNotificationIcon())
-            }
+            .buildCovector()
 
     createChannels()
-    runCatching {
+    try {
       nm?.enqueueNotificationWithTag("android", opPkg, null, STATUS_NOTIF_ID, notif, 0)
-    }
+    } catch (_: Throwable) {}
   }
 
-  fun cancelStatusNotification() {
-    runCatching {
-      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-        nm?.cancelNotificationWithTag("android", "android", null, STATUS_NOTIF_ID, 0)
-      } else {
-        nm?.cancelNotificationWithTag("android", null, STATUS_NOTIF_ID, 0)
-      }
-    }
-  }
+  fun cancelStatusNotification() = cancelWithTag(null, STATUS_NOTIF_ID)
 
   /**
    * What tells one scope request apart from another.
@@ -178,17 +187,8 @@ object NotificationManager {
       "$modulePkg:$moduleUserId:${scopePkgs.joinToString(",")}"
 
   /** Cancels what we posted under [tag]; the id is derived from it exactly as it is on enqueue. */
-  private fun cancelByTag(tag: String) {
-    runCatching {
-          val notifId = tag.hashCode()
-          if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            nm?.cancelNotificationWithTag("android", "android", tag, notifId, 0)
-          } else {
-            nm?.cancelNotificationWithTag("android", tag, notifId, 0)
-          }
-        }
-        .onFailure { Log.e(TAG, "Failed to cancel notification $tag", it) }
-  }
+  private fun cancelByTag(tag: String) =
+      cancelWithTag(tag, tag.hashCode()) { Log.e(TAG, "Failed to cancel notification $tag", it) }
 
   /**
    * Takes down the prompt for one (module, user, requested set) once it has been answered.
@@ -442,7 +442,7 @@ object NotificationManager {
     }
 
     val notif =
-        Notification.Builder(context, SCOPE_CHANNEL_ID)
+        baseNotificationBuilder(context, SCOPE_CHANNEL_ID)
             .setContentTitle(context.getString(R.string.xposed_module_request_scope_title))
             .setContentText(
                 context.getString(
@@ -450,8 +450,6 @@ object NotificationManager {
                     modulePkg,
                     userName,
                     scopePkgs.joinToString()))
-            .setSmallIcon(getNotificationIcon())
-            .setColor(0xFF14B8A6.toInt())
             .addAction(
                 Notification.Action.Builder(
                         null,
@@ -492,12 +490,7 @@ object NotificationManager {
                             // the string this fills is a sentence and the list sits mid-way
                             // through it.
                             scopePkgs.joinToString())))
-            .build()
-            .apply {
-              extras.putString("android.substName", BuildConfig.FRAMEWORK_NAME)
-              // HyperOS/MIUI SystemUI reads miui.appIcon to replace the sender app icon (wrench).
-              extras.putParcelable("miui.appIcon", getLargeNotificationIcon())
-            }
+            .buildCovector()
 
     createChannels()
     val enqueued =
@@ -513,7 +506,9 @@ object NotificationManager {
       // a module could wedge itself out of asking again on the strength of prompts the user never
       // saw. Give the place back and tell the module instead.
       OutstandingScopeRequests.claim(tag)?.let { pending ->
-        runCatching { pending.onScopeRequestFailed("Could not show the scope request") }
+        try {
+          pending.onScopeRequestFailed("Could not show the scope request")
+        } catch (_: Throwable) {}
       }
     }
   }
@@ -583,21 +578,14 @@ object NotificationManager {
             context, 3, intent, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
 
     val notif =
-        Notification.Builder(context, UPDATED_CHANNEL_ID)
+        baseNotificationBuilder(context, UPDATED_CHANNEL_ID)
             .setContentTitle(title)
             .setContentText(content)
-            .setSmallIcon(getNotificationIcon())
-            .setColor(0xFF14B8A6.toInt())
             .setContentIntent(pi)
             .setVisibility(Notification.VISIBILITY_SECRET)
             .setAutoCancel(true)
             .setStyle(Notification.BigTextStyle().bigText(content))
-            .build()
-            .apply {
-              extras.putString("android.substName", BuildConfig.FRAMEWORK_NAME)
-              // HyperOS/MIUI SystemUI reads miui.appIcon to replace the sender app icon (wrench).
-              extras.putParcelable("miui.appIcon", getLargeNotificationIcon())
-            }
+            .buildCovector()
 
     createChannels()
     // The two notices this function posts are told apart, because only one of them can be made
@@ -617,8 +605,8 @@ object NotificationManager {
     // what [linkUserId] above is for — the tag stays user-free and the destination stops depending
     // on the order two broadcasts arrived in.
     val tag = if (enabled) modulePackageName else notActivatedTag(modulePackageName)
-    runCatching {
+    try {
       nm?.enqueueNotificationWithTag("android", opPkg, tag, tag.hashCode(), notif, 0)
-    }
+    } catch (_: Throwable) {}
   }
 }
